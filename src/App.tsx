@@ -1,14 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
-import { Mark, Node as TiptapNode } from '@tiptap/core'
+import { Extension, Mark, Node as TiptapNode } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { TextStyle } from '@tiptap/extension-text-style'
 import FontFamily from '@tiptap/extension-font-family'
+import katex from 'katex'
+import { gerarDocx } from './exportarDocx'
+import {
+  excluirDocumento,
+  lerDocumento,
+  lerEstadoAbas,
+  listarMetadados,
+  novoIdDocumento,
+  salvarDocumento,
+  salvarEstadoAbas,
+  type DocumentoSalvo,
+  type MetaDocumento,
+} from './biblioteca'
+import 'katex/dist/katex.min.css'
 import {
   BookOpen,
   Bold,
+  Files,
+  Library,
+  Moon,
+  PanelLeft,
+  PenLine,
+  Sun,
   BookMarked,
   Columns,
+  CornerDownRight,
   Download,
   FileDown,
   FileText,
@@ -16,14 +37,19 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Highlighter,
   Image as ImageIcon,
   Italic,
   LayoutGrid,
+  List,
   ListTree,
+  MinusSquare,
   Plus,
   Quote,
   RotateCw,
   Rows,
+  Sigma,
   Table as TableIcon,
   Trash2,
   Type,
@@ -34,9 +60,9 @@ const REF_STORAGE_KEY = 'editor_mdt_ufsm_referencias_v1'
 const META_STORAGE_KEY = 'editor_mdt_ufsm_metadados_v1'
 const ORIENTACAO_STORAGE_KEY = 'editor_mdt_ufsm_orientacao_paginas_v1'
 
-const ALTURA_UTIL_RETRATO_PX = 935
-const ALTURA_UTIL_PAISAGEM_PX = 620
-const ALTURA_UTIL_REFERENCIAS_PX = 820
+const ALTURA_UTIL_RETRATO_PX = 780
+const ALTURA_UTIL_PAISAGEM_PX = 520
+const ALTURA_UTIL_REFERENCIAS_PX = 740
 
 const SOBRESCRITOS = ['¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹', '¹⁰']
 
@@ -47,13 +73,78 @@ function formatarSobrescrito(numero: number): string {
   return `(${numero})`
 }
 
+function indiceParaLetra(indice: number): string {
+  let n = indice
+  let resultado = ''
+  while (n >= 0) {
+    resultado = String.fromCharCode((n % 26) + 65) + resultado
+    n = Math.floor(n / 26) - 1
+  }
+  return resultado
+}
+
 function ehBlocoNotaRodape(el: HTMLElement, textoBloco: string): boolean {
+  if (!textoBloco) return false
   if (el.classList.contains('nota-rodape-bloco') || el.classList.contains('nota-rodape-item')) {
     return true
   }
-  if (/^[¹²³⁴⁵⁶⁷⁸⁹¹⁰]\s+Nota:/i.test(textoBloco)) return true
+  if (/^[¹²³⁴⁵⁶⁷⁸⁹¹⁰]\s*(?:Nota:|[-–])/i.test(textoBloco)) return true
   if (/Nota complementar ou explicativa no rodapé\./i.test(textoBloco)) return true
   return false
+}
+
+function capitalizarPrimeiraLetra(texto: string): string {
+  const limpo = texto.trim()
+  if (!limpo) return ''
+  return limpo.charAt(0).toLocaleUpperCase('pt-BR') + limpo.slice(1)
+}
+
+function limparPrefixoNumericoSecao(texto: string): string {
+  return texto.replace(/^\d+(?:\.\d+)*\s*[-–.)]?\s*/u, '').trim()
+}
+
+function limparDelimitadoresLatex(expressao: string): string {
+  const limpo = expressao.trim()
+  if (limpo.startsWith('$$') && limpo.endsWith('$$') && limpo.length > 4) {
+    return limpo.slice(2, -2).trim()
+  }
+  if (limpo.startsWith('$') && limpo.endsWith('$') && limpo.length > 2) {
+    return limpo.slice(1, -1).trim()
+  }
+  return limpo
+}
+
+function formatarExpressaoLegivel(expressao: string): string {
+  let s = limparDelimitadoresLatex(expressao)
+  s = s.replace(/\\left\(/g, '(').replace(/\\right\)/g, ')')
+  s = s.replace(/\\left\[/g, '[').replace(/\\right\]/g, ']')
+  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1) / ($2)')
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)')
+  s = s.replace(/\\sum/g, '∑').replace(/\\prod/g, '∏').replace(/\\int/g, '∫')
+  s = s.replace(/\\alpha/g, 'α').replace(/\\beta/g, 'β').replace(/\\gamma/g, 'γ')
+  s = s.replace(/\\delta/g, 'δ').replace(/\\epsilon/g, 'ε').replace(/\\varepsilon/g, 'ε')
+  s = s.replace(/\\theta/g, 'θ').replace(/\\lambda/g, 'λ').replace(/\\mu/g, 'μ')
+  s = s.replace(/\\pi/g, 'π').replace(/\\sigma/g, 'σ').replace(/\\phi/g, 'φ').replace(/\\omega/g, 'ω')
+  s = s.replace(/\\leq/g, '≤').replace(/\\geq/g, '≥').replace(/\\neq/g, '≠').replace(/\\approx/g, '≈')
+  s = s.replace(/\\times/g, '×').replace(/\\cdot/g, '·').replace(/\\pm/g, '±').replace(/\\infty/g, '∞')
+  s = s.replace(/\\rightarrow/g, '→').replace(/\\Rightarrow/g, '⇒').replace(/\\in/g, '∈')
+  s = s.replace(/\\text\{([^{}]+)\}/g, '$1').replace(/\\mathrm\{([^{}]+)\}/g, '$1')
+  s = s.replace(/[\{\}]/g, '')
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+function renderizarLatexSeguro(expressao: string): string {
+  const limpo = limparDelimitadoresLatex(expressao)
+  if (!limpo) return ''
+  try {
+    return katex.renderToString(limpo, {
+      throwOnError: false,
+      displayMode: true,
+      strict: false,
+    })
+  } catch {
+    return formatarExpressaoLegivel(limpo)
+  }
 }
 
 const FONTES_MDT = [
@@ -72,6 +163,11 @@ type TipoTrabalhoUfsm =
   | 'Relatório de Estágio'
 
 type OrientacaoPagina = 'retrato' | 'paisagem'
+
+interface ItemComplementarPos {
+  titulo: string
+  texto: string
+}
 
 interface DadosTrabalhoUfsm {
   tipoTrabalho: TipoTrabalhoUfsm
@@ -93,6 +189,18 @@ interface DadosTrabalhoUfsm {
   incluirEpigrafe: boolean
   epigrafeTexto: string
   epigrafeAutoria: string
+  incluirListaAbreviaturas: boolean
+  abreviaturasTexto: string
+  incluirListaSimbolos: boolean
+  simbolosTexto: string
+  incluirListaApendices: boolean
+  listaApendicesTexto: string
+  incluirListaAnexos: boolean
+  listaAnexosTexto: string
+  incluirErrata: boolean
+  errataTexto: string
+  incluirLombada: boolean
+  lombadaTituloCurto: string
   resumoTexto: string
   palavrasChave: string
   tituloIngles: string
@@ -105,9 +213,11 @@ interface DadosTrabalhoUfsm {
   incluirApendice: boolean
   apendiceTitulo: string
   apendiceTexto: string
+  apendicesExtras: ItemComplementarPos[]
   incluirAnexo: boolean
   anexoTitulo: string
   anexoTexto: string
+  anexosExtras: ItemComplementarPos[]
   local: string
   ano: string
 }
@@ -132,6 +242,18 @@ const DADOS_INICIAIS: DadosTrabalhoUfsm = {
   incluirEpigrafe: false,
   epigrafeTexto: '',
   epigrafeAutoria: '',
+  incluirListaAbreviaturas: false,
+  abreviaturasTexto: '',
+  incluirListaSimbolos: false,
+  simbolosTexto: '',
+  incluirListaApendices: false,
+  listaApendicesTexto: '',
+  incluirListaAnexos: false,
+  listaAnexosTexto: '',
+  incluirErrata: false,
+  errataTexto: '',
+  incluirLombada: false,
+  lombadaTituloCurto: '',
   resumoTexto: '',
   palavrasChave: '',
   tituloIngles: '',
@@ -144,9 +266,11 @@ const DADOS_INICIAIS: DadosTrabalhoUfsm = {
   incluirApendice: false,
   apendiceTitulo: '',
   apendiceTexto: '',
+  apendicesExtras: [],
   incluirAnexo: false,
   anexoTitulo: '',
   anexoTexto: '',
+  anexosExtras: [],
   local: 'Santa Maria, RS',
   ano: '2026',
 }
@@ -173,10 +297,23 @@ interface BlocoMedido {
   figuras: { rotulo: string; titulo: string }[]
   quadros: { rotulo: string; titulo: string }[]
   tabelas: { rotulo: string; titulo: string }[]
+  ehNotaRodape?: boolean
+  numeroNota?: number
+  ehSecaoPrimaria?: boolean
+  ehTituloIlustracao?: boolean
+  ehImagemBloco?: boolean
+  ehFonteBloco?: boolean
+  tabelaDivisivel?: {
+    classeTabela: string
+    cabecalhoHtml: string
+    alturaCabecalhoPx: number
+    linhasCorpo: { html: string; alturaPx: number }[]
+    tituloBase: string
+  }
 }
 
 const CONTEUDO_INICIAL = `
-  <h1>1 INTRODUÇÃO</h1>
+  <h1>INTRODUÇÃO</h1>
   <p>Este é o início do seu editor alinhado ao Manual de Dissertações e Teses da UFSM. Escreva seus parágrafos e organize suas seções progressivas.</p>
 `
 
@@ -191,6 +328,35 @@ const SobrescritoMdt = Mark.create({
   },
   renderHTML({ HTMLAttributes }) {
     return ['sup', HTMLAttributes, 0]
+  },
+})
+
+const ClasseParagrafoMdt = Extension.create({
+  name: 'classeParagrafoMdt',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['paragraph'],
+        attributes: {
+          class: {
+            default: null,
+            parseHTML: (element) => element.getAttribute('class'),
+            renderHTML: (attributes) => {
+              if (!attributes.class) return {}
+              return { class: attributes.class }
+            },
+          },
+          'data-equacao-latex': {
+            default: null,
+            parseHTML: (element) => element.getAttribute('data-equacao-latex'),
+            renderHTML: (attributes) => {
+              if (!attributes['data-equacao-latex']) return {}
+              return { 'data-equacao-latex': attributes['data-equacao-latex'] }
+            },
+          },
+        },
+      },
+    ]
   },
 })
 
@@ -335,12 +501,38 @@ function carregarReferenciasSalvasSeguro() {
 
 export function App() {
   const [abaLateral, setAbaLateral] = useState<'dados' | 'estrutura'>('dados')
+  const [tema, setTema] = useState<'claro' | 'escuro'>(() => {
+    try {
+      const salvo = localStorage.getItem('editor-mdt-tema')
+      if (salvo === 'claro' || salvo === 'escuro') return salvo
+    } catch {
+      /* localStorage indisponível */
+    }
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro'
+  })
+  const [modoVisualizacao, setModoVisualizacao] = useState<'escrever' | 'referencias' | 'folhas'>(
+    'escrever',
+  )
+  const [painelLateralAberto, setPainelLateralAberto] = useState<boolean>(
+    () => window.innerWidth >= 1100,
+  )
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = tema === 'escuro' ? 'dark' : 'light'
+    try {
+      localStorage.setItem('editor-mdt-tema', tema)
+    } catch {
+      /* localStorage indisponível */
+    }
+  }, [tema])
   const [statusSalvo, setStatusSalvo] = useState<string>('Pronto')
   const [estruturaTextual, setEstruturaTextual] = useState<ItemEstrutura[]>([])
   const [listaFiguras, setListaFiguras] = useState<ItemListaElemento[]>([])
   const [listaQuadros, setListaQuadros] = useState<ItemListaElemento[]>([])
   const [listaTabelas, setListaTabelas] = useState<ItemListaElemento[]>([])
-  const [paginasTextuais, setPaginasTextuais] = useState<string[][]>([[]])
+  const [paginasTextuais, setPaginasTextuais] = useState<
+    { corpo: string[]; rodape: string[] }[]
+  >([{ corpo: [], rodape: [] }])
   const [paginasReferencias, setPaginasReferencias] = useState<string[][]>([[]])
   const [modalTabelaAberto, setModalTabelaAberto] = useState<boolean>(false)
   const [tabelaTituloInput, setTabelaTituloInput] = useState<string>('Dados do estudo')
@@ -349,6 +541,11 @@ export function App() {
   )
   const [tabelaLinhasInput, setTabelaLinhasInput] = useState<number>(3)
   const [tabelaColunasInput, setTabelaColunasInput] = useState<number>(3)
+  const [modalEquacaoAberto, setModalEquacaoAberto] = useState<boolean>(false)
+  const [equacaoExpressaoInput, setEquacaoExpressaoInput] = useState<string>(
+    'Y = \\beta_0 + \\beta_1 X_1 + \\varepsilon',
+  )
+  const [equacaoFonteInput, setEquacaoFonteInput] = useState<string>('')
   const [orientacaoPorFolha, setOrientacaoPorFolha] = useState<Record<number, OrientacaoPagina>>(
     () => {
       const salvo = localStorage.getItem(ORIENTACAO_STORAGE_KEY)
@@ -365,7 +562,13 @@ export function App() {
     const salvo = localStorage.getItem(META_STORAGE_KEY)
     if (!salvo) return DADOS_INICIAIS
     try {
-      return { ...DADOS_INICIAIS, ...JSON.parse(salvo) }
+      const parsed = JSON.parse(salvo)
+      return {
+        ...DADOS_INICIAIS,
+        ...parsed,
+        apendicesExtras: Array.isArray(parsed.apendicesExtras) ? parsed.apendicesExtras : [],
+        anexosExtras: Array.isArray(parsed.anexosExtras) ? parsed.anexosExtras : [],
+      }
     } catch {
       return DADOS_INICIAIS
     }
@@ -377,29 +580,108 @@ export function App() {
   const exigeFichaCatalografica =
     dadosTrabalho.tipoTrabalho === 'Tese' || dadosTrabalho.tipoTrabalho === 'Dissertação'
 
+  const mostrarListaFiguras = listaFiguras.length > 0
+  const mostrarListaQuadros = listaQuadros.length > 0
+  const mostrarListaTabelas = listaTabelas.length > 0
+
   let contadorFolhaPre = 0
   const folhaRostoNum = ++contadorFolhaPre
   const folhaFichaNum = exigeFichaCatalografica ? ++contadorFolhaPre : null
   const folhaAprovacaoNum = ++contadorFolhaPre
+  const folhaErrataNum = dadosTrabalho.incluirErrata ? ++contadorFolhaPre : null
   const folhaDedicatoriaNum = dadosTrabalho.incluirDedicatoria ? ++contadorFolhaPre : null
   const folhaAgradecimentosNum = dadosTrabalho.incluirAgradecimentos ? ++contadorFolhaPre : null
   const folhaEpigrafeNum = dadosTrabalho.incluirEpigrafe ? ++contadorFolhaPre : null
+  const folhaListaAbreviaturasNum = dadosTrabalho.incluirListaAbreviaturas
+    ? ++contadorFolhaPre
+    : null
+  const folhaListaSimbolosNum = dadosTrabalho.incluirListaSimbolos ? ++contadorFolhaPre : null
   const folhaResumoNum = ++contadorFolhaPre
   const folhaAbstractNum = ++contadorFolhaPre
-  const folhaListaFigurasNum = ++contadorFolhaPre
-  const folhaListaQuadrosNum = ++contadorFolhaPre
-  const folhaListaTabelasNum = ++contadorFolhaPre
+  const folhaListaFigurasNum = mostrarListaFiguras ? ++contadorFolhaPre : null
+  const folhaListaQuadrosNum = mostrarListaQuadros ? ++contadorFolhaPre : null
+  const folhaListaTabelasNum = mostrarListaTabelas ? ++contadorFolhaPre : null
+  const folhaListaApendicesNum = dadosTrabalho.incluirListaApendices ? ++contadorFolhaPre : null
+  const folhaListaAnexosNum = dadosTrabalho.incluirListaAnexos ? ++contadorFolhaPre : null
   const folhaSumarioNum = ++contadorFolhaPre
 
   const folhasPreTextuaisContadas = contadorFolhaPre
+
+  const todosApendices = dadosTrabalho.incluirApendice
+    ? [
+        {
+          letra: 'A',
+          elementId: 'folha-apendice-0',
+          tituloFormatado: dadosTrabalho.apendiceTitulo.trim()
+            ? `APÊNDICE A - ${dadosTrabalho.apendiceTitulo.trim().toUpperCase()}`
+            : 'APÊNDICE A - TÍTULO DO APÊNDICE',
+          paragrafos: dadosTrabalho.apendiceTexto
+            .split(/\n+/)
+            .map((p) => p.trim())
+            .filter(Boolean),
+        },
+        ...dadosTrabalho.apendicesExtras.map((item, idx) => {
+          const letra = indiceParaLetra(idx + 1)
+          return {
+            letra,
+            elementId: `folha-apendice-${idx + 1}`,
+            tituloFormatado: item.titulo.trim()
+              ? `APÊNDICE ${letra} - ${item.titulo.trim().toUpperCase()}`
+              : `APÊNDICE ${letra} - TÍTULO DO APÊNDICE`,
+            paragrafos: item.texto
+              .split(/\n+/)
+              .map((p) => p.trim())
+              .filter(Boolean),
+          }
+        }),
+      ]
+    : []
+
+  const todosAnexos = dadosTrabalho.incluirAnexo
+    ? [
+        {
+          letra: 'A',
+          elementId: 'folha-anexo-0',
+          tituloFormatado: dadosTrabalho.anexoTitulo.trim()
+            ? `ANEXO A - ${dadosTrabalho.anexoTitulo.trim().toUpperCase()}`
+            : 'ANEXO A - TÍTULO DO ANEXO',
+          paragrafos: dadosTrabalho.anexoTexto
+            .split(/\n+/)
+            .map((p) => p.trim())
+            .filter(Boolean),
+        },
+        ...dadosTrabalho.anexosExtras.map((item, idx) => {
+          const letra = indiceParaLetra(idx + 1)
+          return {
+            letra,
+            elementId: `folha-anexo-${idx + 1}`,
+            tituloFormatado: item.titulo.trim()
+              ? `ANEXO ${letra} - ${item.titulo.trim().toUpperCase()}`
+              : `ANEXO ${letra} - TÍTULO DO ANEXO`,
+            paragrafos: item.texto
+              .split(/\n+/)
+              .map((p) => p.trim())
+              .filter(Boolean),
+          }
+        }),
+      ]
+    : []
 
   const qtdFolhasReferencias = Math.max(1, paginasReferencias.length)
   let folhaPosAtual = folhasPreTextuaisContadas + paginasTextuais.length
   const folhaReferenciasInicialNum = folhaPosAtual + 1
   folhaPosAtual += qtdFolhasReferencias
   const folhaGlossarioNum = dadosTrabalho.incluirGlossario ? ++folhaPosAtual : null
-  const folhaApendiceNum = dadosTrabalho.incluirApendice ? ++folhaPosAtual : null
-  const folhaAnexoNum = dadosTrabalho.incluirAnexo ? ++folhaPosAtual : null
+
+  const apendicesComFolha = todosApendices.map((ap) => ({
+    ...ap,
+    folha: ++folhaPosAtual,
+  }))
+
+  const anexosComFolha = todosAnexos.map((ax) => ({
+    ...ax,
+    folha: ++folhaPosAtual,
+  }))
 
   const totalFolhasDocumento = folhaPosAtual
 
@@ -408,6 +690,7 @@ export function App() {
       StarterKit,
       TextStyle,
       FontFamily,
+      ClasseParagrafoMdt,
       SobrescritoMdt,
       ImagemMdt,
       TabelaMdt,
@@ -441,9 +724,222 @@ export function App() {
     })
   }
 
+  const [biblioteca, setBiblioteca] = useState<MetaDocumento[]>([])
+  const [abertos, setAbertos] = useState<string[]>([])
+  const [docAtivoId, setDocAtivoId] = useState<string | null>(null)
+  const [menuArquivosAberto, setMenuArquivosAberto] = useState<boolean>(false)
+  const bibliotecaIniciada = useRef<boolean>(false)
+
+  const capturarDocumentoAtual = (id: string): DocumentoSalvo => ({
+    id,
+    nome: dadosTrabalho.titulo.trim() || 'Sem título',
+    atualizadoEm: new Date().toISOString(),
+    fontePadrao: fonteAtual,
+    dadosTrabalho,
+    orientacaoPorFolha,
+    conteudo: editor ? editor.getJSON() : null,
+    referencias: editorReferencias ? editorReferencias.getJSON() : null,
+  })
+
+  const atualizarListaBiblioteca = async () => {
+    setBiblioteca(await listarMetadados())
+  }
+
+  const persistirDocumentoAtivo = async () => {
+    if (!docAtivoId || !editor) return
+    await salvarDocumento(capturarDocumentoAtual(docAtivoId))
+    await atualizarListaBiblioteca()
+  }
+
+  const carregarDocumentoNoEditor = (doc: DocumentoSalvo) => {
+    if (!editor) return
+    const dados = {
+      ...DADOS_INICIAIS,
+      ...doc.dadosTrabalho,
+      apendicesExtras: Array.isArray(doc.dadosTrabalho?.apendicesExtras)
+        ? doc.dadosTrabalho.apendicesExtras
+        : [],
+      anexosExtras: Array.isArray(doc.dadosTrabalho?.anexosExtras)
+        ? doc.dadosTrabalho.anexosExtras
+        : [],
+    }
+    const orientacoes = doc.orientacaoPorFolha || {}
+    setDadosTrabalho(dados)
+    setOrientacaoPorFolha(orientacoes)
+    setFonteAtual(doc.fontePadrao || FONTES_MDT[0].valorCss)
+    localStorage.setItem(META_STORAGE_KEY, JSON.stringify(dados))
+    localStorage.setItem(ORIENTACAO_STORAGE_KEY, JSON.stringify(orientacoes))
+    editor.commands.setContent(doc.conteudo ?? CONTEUDO_INICIAL)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.getJSON()))
+    if (editorReferencias) {
+      editorReferencias.commands.setContent(doc.referencias ?? REFERENCIAS_INICIAL)
+      localStorage.setItem(REF_STORAGE_KEY, JSON.stringify(editorReferencias.getJSON()))
+    }
+    requestAnimationFrame(() => {
+      recalcularPaginas()
+      recalcularPaginasReferencias()
+    })
+  }
+
+  const ativarDocumento = async (id: string) => {
+    const doc = await lerDocumento(id)
+    if (!doc) return
+    carregarDocumentoNoEditor(doc)
+    setDocAtivoId(id)
+    setAbertos((a) => (a.includes(id) ? a : [...a, id]))
+  }
+
+  const abrirOuAlternarDocumento = async (id: string) => {
+    setMenuArquivosAberto(false)
+    if (id === docAtivoId) return
+    await persistirDocumentoAtivo()
+    await ativarDocumento(id)
+  }
+
+  const criarNovoDocumento = async () => {
+    if (!editor) return
+    await persistirDocumentoAtivo()
+    const id = novoIdDocumento()
+    const doc: DocumentoSalvo = {
+      id,
+      nome: 'Novo documento',
+      atualizadoEm: new Date().toISOString(),
+      fontePadrao: fonteAtual,
+      dadosTrabalho: DADOS_INICIAIS,
+      orientacaoPorFolha: {},
+      conteudo: null,
+      referencias: null,
+    }
+    await salvarDocumento(doc)
+    carregarDocumentoNoEditor(doc)
+    setDocAtivoId(id)
+    setAbertos((a) => [...a, id])
+    await atualizarListaBiblioteca()
+    setMenuArquivosAberto(false)
+  }
+
+  const fecharDocumento = async (id: string) => {
+    if (id !== docAtivoId) {
+      setAbertos((a) => a.filter((x) => x !== id))
+      return
+    }
+    await persistirDocumentoAtivo()
+    const restantes = abertos.filter((x) => x !== id)
+    setAbertos(restantes)
+    if (restantes.length > 0) await ativarDocumento(restantes[restantes.length - 1])
+    else await criarNovoDocumento()
+  }
+
+  const excluirDocumentoDaBiblioteca = async (id: string) => {
+    const meta = biblioteca.find((m) => m.id === id)
+    const confirmado = window.confirm(
+      `Excluir "${meta?.nome ?? 'documento'}" definitivamente? Esta ação não pode ser desfeita.`,
+    )
+    if (!confirmado) return
+    if (id === docAtivoId) {
+      const outros = abertos.filter((x) => x !== id)
+      setAbertos(outros)
+      if (outros.length > 0) await ativarDocumento(outros[outros.length - 1])
+      else await criarNovoDocumento()
+    } else {
+      setAbertos((a) => a.filter((x) => x !== id))
+    }
+    await excluirDocumento(id)
+    await atualizarListaBiblioteca()
+  }
+
+  useEffect(() => {
+    if (!editor || !editorReferencias || bibliotecaIniciada.current) return
+    bibliotecaIniciada.current = true
+    void (async () => {
+      const metas = await listarMetadados()
+      const estado = lerEstadoAbas()
+      const existentes = new Set(metas.map((m) => m.id))
+      if (estado.ativo && existentes.has(estado.ativo)) {
+        const ativo = estado.ativo
+        setBiblioteca(metas)
+        setAbertos(Array.from(new Set([...estado.abertos.filter((i) => existentes.has(i)), ativo])))
+        setDocAtivoId(ativo)
+        return
+      }
+      const id = novoIdDocumento()
+      await salvarDocumento(capturarDocumentoAtual(id))
+      setBiblioteca(await listarMetadados())
+      setAbertos([id])
+      setDocAtivoId(id)
+    })()
+  }, [editor, editorReferencias])
+
+  useEffect(() => {
+    if (!docAtivoId) return
+    salvarEstadoAbas({ abertos, ativo: docAtivoId })
+  }, [abertos, docAtivoId])
+
+  useEffect(() => {
+    if (!docAtivoId || !editor) return
+    const t = window.setTimeout(() => {
+      void persistirDocumentoAtivo()
+    }, 1500)
+    return () => window.clearTimeout(t)
+  }, [docAtivoId, editor, dadosTrabalho, orientacaoPorFolha, fonteAtual, paginasTextuais, paginasReferencias])
+
   const inserirReferenciaCurta = () => {
     if (!editor) return
     editor.chain().focus().insertContent('(AUTOR, 2026)').run()
+  }
+
+  const inserirSupressaoCitacao = () => {
+    if (!editor) return
+    editor.chain().focus().insertContent('[...]').run()
+  }
+
+  const aplicarGrifoCitacao = (rotuloGrifo: '[grifo nosso]' | '[grifo do autor]') => {
+    if (!editor) return
+    const { from, to, empty } = editor.state.selection
+    if (empty) {
+      editor.chain().focus().insertContent(rotuloGrifo).run()
+      return
+    }
+    editor
+      .chain()
+      .focus()
+      .setMark('bold')
+      .setTextSelection(to)
+      .insertContent(` ${rotuloGrifo}`)
+      .run()
+    void from
+  }
+
+  const confirmarInsercaoEquacao = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editor) return
+
+    const bruta = equacaoExpressaoInput.trim() || 'x + y = z'
+    const legivel = formatarExpressaoLegivel(bruta)
+    const fonteLimpa = equacaoFonteInput.trim()
+
+    const itens: Record<string, any>[] = [
+      {
+        type: 'paragraph',
+        attrs: {
+          class: 'mdt-equacao',
+          'data-equacao-latex': bruta,
+        },
+        content: [{ type: 'text', text: legivel }],
+      },
+    ]
+
+    if (fonteLimpa) {
+      itens.push({
+        type: 'paragraph',
+        content: [{ type: 'text', text: fonteLimpa }],
+      })
+    }
+
+    itens.push({ type: 'paragraph' })
+
+    editor.chain().focus().insertContent(itens).run()
+    setModalEquacaoAberto(false)
   }
 
   const inserirNotaRodape = () => {
@@ -456,30 +952,33 @@ export function App() {
     const simbolo = formatarSobrescrito(proximoNumero)
     const textoNota = `${simbolo} Nota: nota complementar ou explicativa no rodapé.`
 
+    const { state } = editor
+    const { $from } = state.selection
+    let posAposParagrafoAtual = state.doc.content.size
+
+    if ($from.depth >= 1) {
+      posAposParagrafoAtual = $from.after(1)
+    }
+
     editor
       .chain()
       .focus()
-      .insertContent([
-        {
-          type: 'text',
-          text: simbolo,
-          marks: [{ type: 'sobrescritoMdt' }],
-        },
+      .insertContent({
+        type: 'text',
+        text: simbolo,
+        marks: [{ type: 'sobrescritoMdt' }],
+      })
+      .insertContentAt(posAposParagrafoAtual, [
         {
           type: 'paragraph',
+          attrs: { class: 'nota-rodape-item' },
           content: [{ type: 'text', text: textoNota }],
         },
-        { type: 'paragraph' },
       ])
       .run()
 
     requestAnimationFrame(() => {
-      const paragrafos = Array.from(editor.view.dom.querySelectorAll('p'))
-      const alvo = paragrafos.find((p) => (p.textContent || '').trim() === textoNota)
-      if (alvo) {
-        alvo.classList.add('nota-rodape-item')
-        recalcularPaginas()
-      }
+      recalcularPaginas()
     })
   }
 
@@ -706,39 +1205,142 @@ export function App() {
 
     const filhosDom = Array.from(editor.view.dom.children) as HTMLElement[]
     let posAtual = 1
+    let sec1 = 0
+    let sec2 = 0
+    let sec3 = 0
+    let sec4 = 0
+    let contadorEquacao = 0
+    let contadorNota = 0
+    let ultimoTituloQuadroOuTabela = ''
 
     const blocosMedidos: BlocoMedido[] = filhosDom.map((el) => {
       const estilos = window.getComputedStyle(el)
       const margemVertical =
         (parseFloat(estilos.marginTop) || 0) + (parseFloat(estilos.marginBottom) || 0)
-      const alturaReal = el.getBoundingClientRect().height + margemVertical
+      let alturaReal = el.getBoundingClientRect().height + margemVertical
+
+      const imgInterna =
+        el.tagName === 'IMG'
+          ? (el as HTMLImageElement)
+          : (el.querySelector('img.figura-imagem, img:not(.ProseMirror-separator)') as HTMLImageElement | null)
+
+      if (imgInterna) {
+        const alturaRenderizada = imgInterna.getBoundingClientRect().height
+        if (alturaRenderizada > 40) {
+          alturaReal = Math.max(alturaReal, alturaRenderizada + 16)
+        } else if (imgInterna.naturalWidth > 0 && imgInterna.naturalHeight > 0) {
+          const larguraMaxPx = 560
+          const escala = Math.min(1, larguraMaxPx / imgInterna.naturalWidth)
+          const alturaEstimadaImg = Math.min(520, Math.round(imgInterna.naturalHeight * escala))
+          alturaReal = Math.max(alturaReal, alturaEstimadaImg + 16)
+        } else {
+          alturaReal = Math.max(alturaReal, 280)
+        }
+      }
 
       const textoBloco = (el.textContent || '').trim()
       const titulosNaPagina: { nivel: number; texto: string; pos: number }[] = []
       const figuras: { rotulo: string; titulo: string }[] = []
       const quadros: { rotulo: string; titulo: string }[] = []
       const tabelas: { rotulo: string; titulo: string }[] = []
-
-      if (el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'H3') {
-        const nivel = el.tagName === 'H1' ? 1 : el.tagName === 'H2' ? 2 : 3
-        titulosNaPagina.push({
-          nivel,
-          texto: textoBloco || '(Título sem nome)',
-          pos: posAtual,
-        })
-      }
+      let ehNotaRodape = false
+      let numeroNota: number | undefined = undefined
+      let ehSecaoPrimaria = false
+      let ehTituloIlustracao = false
+      let ehImagemBloco = Boolean(imgInterna)
+      let ehFonteBloco = false
+      let tabelaDivisivel: BlocoMedido['tabelaDivisivel'] = undefined
 
       let htmlFinal = el.outerHTML
-      if (ehBlocoNotaRodape(el, textoBloco)) {
-        htmlFinal = `<p class="nota-rodape-bloco">${textoBloco}</p>`
+
+      if (el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'H3' || el.tagName === 'H4') {
+        const nivel =
+          el.tagName === 'H1' ? 1 : el.tagName === 'H2' ? 2 : el.tagName === 'H3' ? 3 : 4
+        const tituloLimpo = limparPrefixoNumericoSecao(textoBloco) || 'Título da seção'
+
+        let numeracao = ''
+        if (nivel === 1) {
+          ehSecaoPrimaria = true
+          sec1 += 1
+          sec2 = 0
+          sec3 = 0
+          sec4 = 0
+          numeracao = `${sec1}`
+        } else if (nivel === 2) {
+          if (sec1 === 0) sec1 = 1
+          sec2 += 1
+          sec3 = 0
+          sec4 = 0
+          numeracao = `${sec1}.${sec2}`
+        } else if (nivel === 3) {
+          if (sec1 === 0) sec1 = 1
+          if (sec2 === 0) sec2 = 1
+          sec3 += 1
+          sec4 = 0
+          numeracao = `${sec1}.${sec2}.${sec3}`
+        } else {
+          if (sec1 === 0) sec1 = 1
+          if (sec2 === 0) sec2 = 1
+          if (sec3 === 0) sec3 = 1
+          sec4 += 1
+          numeracao = `${sec1}.${sec2}.${sec3}.${sec4}`
+        }
+
+        const textoFormatado =
+          nivel === 4 ? capitalizarPrimeiraLetra(tituloLimpo) : tituloLimpo
+        const tituloNumerado = `${numeracao} ${textoFormatado}`.trim()
+
+        htmlFinal = `<h${nivel}>${tituloNumerado}</h${nivel}>`
+        titulosNaPagina.push({
+          nivel,
+          texto: tituloNumerado,
+          pos: posAtual,
+        })
+      } else if (el.classList.contains('mdt-equacao')) {
+        contadorEquacao += 1
+        const latexAttr = el.getAttribute('data-equacao-latex') || textoBloco
+        const htmlKatex = renderizarLatexSeguro(latexAttr)
+        htmlFinal = `<div class="mdt-equacao-bloco" style="display: flex; align-items: center; justify-content: space-between; text-indent: 0; text-align: center; margin: 14pt 0;"><span style="width: 3.5em;"></span><div style="flex: 1; text-align: center; overflow-x: auto;">${htmlKatex}</div><span style="width: 3.5em; text-align: right; font-size: 12pt;">(${contadorEquacao})</span></div>`
+      } else if (ehBlocoNotaRodape(el, textoBloco)) {
+        ehNotaRodape = true
+        contadorNota += 1
+        numeroNota = contadorNota
+        const simboloAtual = formatarSobrescrito(contadorNota)
+        const corpoSemSimbolo = textoBloco.replace(/^[¹²³⁴⁵⁶⁷⁸⁹¹⁰]\s*/u, '').trim()
+        const textoPadronizado = corpoSemSimbolo
+          ? `${simboloAtual} ${corpoSemSimbolo}`
+          : `${simboloAtual} Nota: nota complementar ou explicativa no rodapé.`
+        htmlFinal = `<p class="nota-rodape-bloco">${textoPadronizado}</p>`
       } else if (
         /^FIGURA\s+\d+/i.test(textoBloco) ||
         /^QUADRO\s+\d+/i.test(textoBloco) ||
         /^TABELA\s+\d+/i.test(textoBloco)
       ) {
+        ehTituloIlustracao = true
         htmlFinal = `<p class="bloco-mdt-titulo">${textoBloco}</p>`
+        if (/^(QUADRO|TABELA)\s+\d+/i.test(textoBloco)) {
+          ultimoTituloQuadroOuTabela = textoBloco
+        }
       } else if (/^Fonte:/i.test(textoBloco)) {
+        ehFonteBloco = true
         htmlFinal = `<p class="bloco-mdt-fonte">${textoBloco}</p>`
+      } else if (el.tagName === 'TABLE') {
+        const linhasTr = Array.from(el.querySelectorAll('tr')) as HTMLTableRowElement[]
+        if (linhasTr.length > 1) {
+          const cabecalhoTr = linhasTr[0]
+          const linhasCorpoTr = linhasTr.slice(1)
+          const alturaCab = Math.max(cabecalhoTr.getBoundingClientRect().height, 26)
+          tabelaDivisivel = {
+            classeTabela: el.className || 'tabela-ibge',
+            cabecalhoHtml: cabecalhoTr.outerHTML,
+            alturaCabecalhoPx: alturaCab,
+            linhasCorpo: linhasCorpoTr.map((tr) => ({
+              html: tr.outerHTML,
+              alturaPx: Math.max(tr.getBoundingClientRect().height, 24),
+            })),
+            tituloBase: ultimoTituloQuadroOuTabela,
+          }
+        }
       }
 
       if (/^FIGURA\s+\d+/i.test(textoBloco)) {
@@ -771,47 +1373,280 @@ export function App() {
         figuras,
         quadros,
         tabelas,
+        ehNotaRodape,
+        numeroNota,
+        ehSecaoPrimaria,
+        ehTituloIlustracao,
+        ehImagemBloco,
+        ehFonteBloco,
+        tabelaDivisivel,
       }
     })
 
+    let indiceChamada = 0
+    for (const bloco of blocosMedidos) {
+      if (bloco.ehNotaRodape) continue
+      if (bloco.html.includes('<sup>')) {
+        bloco.html = bloco.html.replace(/<sup>([^<]*)<\/sup>/g, (match, conteudoSup) => {
+          const limpoSup = String(conteudoSup || '').trim()
+          const ehChamadaDeNota =
+            /^[¹²³⁴⁵⁶⁷⁸⁹¹⁰]$/.test(limpoSup) || /^\(\d+\)$/.test(limpoSup)
+          if (!ehChamadaDeNota) return match
+          indiceChamada += 1
+          return `<sup>${formatarSobrescrito(indiceChamada)}</sup>`
+        })
+      }
+    }
+
+    const notasPorNumero = new Map<number, string>()
+    for (const bloco of blocosMedidos) {
+      if (bloco.ehNotaRodape && bloco.numeroNota !== undefined) {
+        notasPorNumero.set(bloco.numeroNota, bloco.html)
+      }
+    }
+
     const paginasAgrupadas: {
-      blocosHtml: string[]
+      corpo: string[]
+      rodape: string[]
       titulos: { nivel: number; texto: string; pos: number }[]
       figuras: { rotulo: string; titulo: string }[]
       quadros: { rotulo: string; titulo: string }[]
       tabelas: { rotulo: string; titulo: string }[]
     }[] = []
 
-    let atualHtml: string[] = []
+    let atualCorpo: string[] = []
+    let atualRodape: string[] = []
     let atualTitulos: { nivel: number; texto: string; pos: number }[] = []
     let atualFiguras: { rotulo: string; titulo: string }[] = []
     let atualQuadros: { rotulo: string; titulo: string }[] = []
     let atualTabelas: { rotulo: string; titulo: string }[] = []
     let alturaAcumulada = 0
 
-    for (const bloco of blocosMedidos) {
+    const obterLimiteFolhaAtual = () => {
       const folhaEstimada = folhasPreTextuaisContadas + paginasAgrupadas.length + 1
       const orientacaoAtual = orientacaoPorFolha[folhaEstimada] || 'retrato'
-      const limiteAtual =
-        orientacaoAtual === 'paisagem' ? ALTURA_UTIL_PAISAGEM_PX : ALTURA_UTIL_RETRATO_PX
+      return orientacaoAtual === 'paisagem' ? ALTURA_UTIL_PAISAGEM_PX : ALTURA_UTIL_RETRATO_PX
+    }
 
-      if (atualHtml.length > 0 && alturaAcumulada + bloco.alturaPx > limiteAtual) {
-        paginasAgrupadas.push({
-          blocosHtml: atualHtml,
-          titulos: atualTitulos,
-          figuras: atualFiguras,
-          quadros: atualQuadros,
-          tabelas: atualTabelas,
-        })
-        atualHtml = []
-        atualTitulos = []
-        atualFiguras = []
-        atualQuadros = []
-        atualTabelas = []
-        alturaAcumulada = 0
+    const fecharPaginaAtual = () => {
+      const corpoCombinado = atualCorpo.join('')
+      const matchesSup = Array.from(corpoCombinado.matchAll(/<sup>([^<]*)<\/sup>/g))
+      const notasVinculadas: string[] = []
+
+      for (const m of matchesSup) {
+        const sim = String(m[1] || '').trim()
+        const idxSobrescrito = SOBRESCRITOS.indexOf(sim)
+        const numNota = idxSobrescrito >= 0 ? idxSobrescrito + 1 : Number(sim.replace(/[()]/g, ''))
+        const htmlNota = notasPorNumero.get(numNota)
+        if (htmlNota && !notasVinculadas.includes(htmlNota)) {
+          notasVinculadas.push(htmlNota)
+        }
       }
 
-      atualHtml.push(bloco.html)
+      paginasAgrupadas.push({
+        corpo: atualCorpo,
+        rodape: notasVinculadas.length > 0 ? notasVinculadas : atualRodape,
+        titulos: atualTitulos,
+        figuras: atualFiguras,
+        quadros: atualQuadros,
+        tabelas: atualTabelas,
+      })
+      atualCorpo = []
+      atualRodape = []
+      atualTitulos = []
+      atualFiguras = []
+      atualQuadros = []
+      atualTabelas = []
+      alturaAcumulada = 0
+    }
+
+    for (let idx = 0; idx < blocosMedidos.length; idx++) {
+      const bloco = blocosMedidos[idx]
+      const limiteAtual = obterLimiteFolhaAtual()
+
+      if (bloco.ehNotaRodape) {
+        if (atualCorpo.length > 0) {
+          atualRodape.push(bloco.html)
+        } else if (paginasAgrupadas.length > 0) {
+          paginasAgrupadas[paginasAgrupadas.length - 1].rodape.push(bloco.html)
+        } else {
+          atualRodape.push(bloco.html)
+        }
+        continue
+      }
+
+      if (bloco.ehSecaoPrimaria && (atualCorpo.length > 0 || atualRodape.length > 0)) {
+        fecharPaginaAtual()
+      }
+
+      // Mantém Título da Figura + Imagem + Fonte unidos na mesma folha
+      if (bloco.ehTituloIlustracao && idx + 1 < blocosMedidos.length && blocosMedidos[idx + 1].ehImagemBloco) {
+        const blocoImg = blocosMedidos[idx + 1]
+        const temFonteLogoAbaixo =
+          idx + 2 < blocosMedidos.length && blocosMedidos[idx + 2].ehFonteBloco
+        const blocoFonte = temFonteLogoAbaixo ? blocosMedidos[idx + 2] : null
+
+        const alturaGrupoFigura =
+          bloco.alturaPx + blocoImg.alturaPx + (blocoFonte ? blocoFonte.alturaPx : 0)
+
+        if (atualCorpo.length > 0 && alturaAcumulada + alturaGrupoFigura > limiteAtual) {
+          fecharPaginaAtual()
+        }
+
+        atualCorpo.push(bloco.html, blocoImg.html)
+        atualTitulos.push(...bloco.titulosNaPagina, ...blocoImg.titulosNaPagina)
+        atualFiguras.push(...bloco.figuras, ...blocoImg.figuras)
+        atualQuadros.push(...bloco.quadros, ...blocoImg.quadros)
+        atualTabelas.push(...bloco.tabelas, ...blocoImg.tabelas)
+        alturaAcumulada += bloco.alturaPx + blocoImg.alturaPx
+
+        if (blocoFonte) {
+          atualCorpo.push(blocoFonte.html)
+          alturaAcumulada += blocoFonte.alturaPx
+          idx += 2
+        } else {
+          idx += 1
+        }
+        continue
+      }
+
+      // Mantém Imagem + Fonte unidos mesmo se não houver título acima
+      if (bloco.ehImagemBloco) {
+        const temFonteLogoAbaixo =
+          idx + 1 < blocosMedidos.length && blocosMedidos[idx + 1].ehFonteBloco
+        const blocoFonte = temFonteLogoAbaixo ? blocosMedidos[idx + 1] : null
+        const alturaGrupoImg = bloco.alturaPx + (blocoFonte ? blocoFonte.alturaPx : 0)
+
+        if (atualCorpo.length > 0 && alturaAcumulada + alturaGrupoImg > limiteAtual) {
+          fecharPaginaAtual()
+        }
+
+        atualCorpo.push(bloco.html)
+        atualTitulos.push(...bloco.titulosNaPagina)
+        atualFiguras.push(...bloco.figuras)
+        atualQuadros.push(...bloco.quadros)
+        atualTabelas.push(...bloco.tabelas)
+        alturaAcumulada += bloco.alturaPx
+
+        if (blocoFonte) {
+          atualCorpo.push(blocoFonte.html)
+          alturaAcumulada += blocoFonte.alturaPx
+          idx += 1
+        }
+        continue
+      }
+
+      if (
+        bloco.tabelaDivisivel &&
+        bloco.tabelaDivisivel.linhasCorpo.length >= 2 &&
+        alturaAcumulada + bloco.alturaPx > limiteAtual
+      ) {
+        const { classeTabela, cabecalhoHtml, alturaCabecalhoPx, linhasCorpo, tituloBase } =
+          bloco.tabelaDivisivel
+
+        const espacoRestante = limiteAtual - alturaAcumulada
+        const alturaMinimaPrimeiraParte = alturaCabecalhoPx + linhasCorpo[0].alturaPx + 28
+
+        if (espacoRestante < alturaMinimaPrimeiraParte && atualCorpo.length > 0) {
+          const ultimoHtml = atualCorpo[atualCorpo.length - 1]
+          let tituloMovido: string | null = null
+          if (ultimoHtml && ultimoHtml.includes('bloco-mdt-titulo')) {
+            tituloMovido = atualCorpo.pop() || null
+            if (atualQuadros.length > 0 && /^QUADRO/i.test(tituloBase)) atualQuadros.pop()
+            if (atualTabelas.length > 0 && /^TABELA/i.test(tituloBase)) atualTabelas.pop()
+          }
+
+          fecharPaginaAtual()
+
+          if (tituloMovido) {
+            atualCorpo.push(tituloMovido)
+            alturaAcumulada += 26
+            if (/^QUADRO\s+\d+/i.test(tituloBase)) {
+              const m = tituloBase.match(/^(QUADRO\s+\d+)\s*[-–]?\s*(.*)$/i)
+              atualQuadros.push({
+                rotulo: m ? m[1].toUpperCase() : 'QUADRO',
+                titulo: m && m[2] ? m[2].trim() : tituloBase,
+              })
+            } else if (/^TABELA\s+\d+/i.test(tituloBase)) {
+              const m = tituloBase.match(/^(TABELA\s+\d+)\s*[-–]?\s*(.*)$/i)
+              atualTabelas.push({
+                rotulo: m ? m[1].toUpperCase() : 'TABELA',
+                titulo: m && m[2] ? m[2].trim() : tituloBase,
+              })
+            }
+          }
+        }
+
+        let indiceLinha = 0
+        let parteNumero = 1
+
+        while (indiceLinha < linhasCorpo.length) {
+          const limiteFolhaParte = obterLimiteFolhaAtual()
+          let espacoParaLinhas = limiteFolhaParte - alturaAcumulada - alturaCabecalhoPx - 24
+
+          if (parteNumero > 1) {
+            const tituloContinuacao = tituloBase
+              ? `${tituloBase} (continuação)`
+              : 'Continuação'
+            atualCorpo.push(`<p class="bloco-mdt-titulo">${tituloContinuacao}</p>`)
+            alturaAcumulada += 24
+            espacoParaLinhas -= 24
+          }
+
+          const linhasDestaParte: string[] = []
+          let alturaLinhasParte = 0
+
+          while (indiceLinha < linhasCorpo.length) {
+            const linhaAtual = linhasCorpo[indiceLinha]
+            if (
+              linhasDestaParte.length > 0 &&
+              alturaLinhasParte + linhaAtual.alturaPx > espacoParaLinhas
+            ) {
+              break
+            }
+            linhasDestaParte.push(linhaAtual.html)
+            alturaLinhasParte += linhaAtual.alturaPx
+            indiceLinha += 1
+          }
+
+          const temMaisPartes = indiceLinha < linhasCorpo.length
+
+          if (!temMaisPartes && parteNumero > 1 && atualCorpo.length > 0) {
+            const idxTituloParte = atualCorpo.length - 1
+            if (atualCorpo[idxTituloParte].includes('(continuação)')) {
+              atualCorpo[idxTituloParte] = atualCorpo[idxTituloParte].replace(
+                '(continuação)',
+                '(conclusão)',
+              )
+            }
+          }
+
+          const classeParte = temMaisPartes
+            ? `${classeTabela} tabela-parte-continua`
+            : classeTabela
+
+          atualCorpo.push(
+            `<table class="${classeParte}"><tbody>${cabecalhoHtml}${linhasDestaParte.join('')}</tbody></table>`,
+          )
+          alturaAcumulada += alturaCabecalhoPx + alturaLinhasParte
+
+          if (temMaisPartes) {
+            atualCorpo.push(
+              `<p class="bloco-mdt-fonte" style="text-align: right;">(continua)</p>`,
+            )
+            fecharPaginaAtual()
+            parteNumero += 1
+          }
+        }
+
+        continue
+      }
+
+      if (atualCorpo.length > 0 && alturaAcumulada + bloco.alturaPx > limiteAtual) {
+        fecharPaginaAtual()
+      }
+
+      atualCorpo.push(bloco.html)
       atualTitulos.push(...bloco.titulosNaPagina)
       atualFiguras.push(...bloco.figuras)
       atualQuadros.push(...bloco.quadros)
@@ -819,22 +1654,16 @@ export function App() {
       alturaAcumulada += bloco.alturaPx
     }
 
-    if (atualHtml.length > 0) {
-      paginasAgrupadas.push({
-        blocosHtml: atualHtml,
-        titulos: atualTitulos,
-        figuras: atualFiguras,
-        quadros: atualQuadros,
-        tabelas: atualTabelas,
-      })
+    if (atualCorpo.length > 0 || atualRodape.length > 0) {
+      fecharPaginaAtual()
     }
 
     const paginasFinal =
       paginasAgrupadas.length > 0
         ? paginasAgrupadas
-        : [{ blocosHtml: [], titulos: [], figuras: [], quadros: [], tabelas: [] }]
+        : [{ corpo: [], rodape: [], titulos: [], figuras: [], quadros: [], tabelas: [] }]
 
-    setPaginasTextuais(paginasFinal.map((p) => p.blocosHtml))
+    setPaginasTextuais(paginasFinal.map((p) => ({ corpo: p.corpo, rodape: p.rodape })))
 
     const itensTextuais: ItemEstrutura[] = []
     const figs: ItemListaElemento[] = []
@@ -946,14 +1775,26 @@ export function App() {
       })
     }
 
+    const aoCarregarImagemNoEditor = (ev: Event) => {
+      const alvo = ev.target as HTMLElement | null
+      if (alvo && alvo.tagName === 'IMG') {
+        requestAnimationFrame(() => {
+          recalcularPaginas()
+        })
+      }
+    }
+
+    const domEditor = editor.view.dom
     atualizarEstado()
     editor.on('update', atualizarEstado)
     editor.on('selectionUpdate', atualizarEstado)
+    domEditor.addEventListener('load', aoCarregarImagemNoEditor, true)
     window.addEventListener('resize', recalcularPaginas)
 
     return () => {
       editor.off('update', atualizarEstado)
       editor.off('selectionUpdate', atualizarEstado)
+      domEditor.removeEventListener('load', aoCarregarImagemNoEditor, true)
       window.removeEventListener('resize', recalcularPaginas)
     }
   }, [editor, fonteAtual, folhasPreTextuaisContadas, orientacaoPorFolha])
@@ -985,6 +1826,60 @@ export function App() {
     setDadosTrabalho((anterior) => ({ ...anterior, [campo]: valor }))
   }
 
+  const adicionarApendiceExtra = () => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      apendicesExtras: [...ant.apendicesExtras, { titulo: '', texto: '' }],
+    }))
+  }
+
+  const atualizarApendiceExtra = (
+    idx: number,
+    campo: keyof ItemComplementarPos,
+    valor: string,
+  ) => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      apendicesExtras: ant.apendicesExtras.map((item, i) =>
+        i === idx ? { ...item, [campo]: valor } : item,
+      ),
+    }))
+  }
+
+  const removerApendiceExtra = (idx: number) => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      apendicesExtras: ant.apendicesExtras.filter((_, i) => i !== idx),
+    }))
+  }
+
+  const adicionarAnexoExtra = () => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      anexosExtras: [...ant.anexosExtras, { titulo: '', texto: '' }],
+    }))
+  }
+
+  const atualizarAnexoExtra = (
+    idx: number,
+    campo: keyof ItemComplementarPos,
+    valor: string,
+  ) => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      anexosExtras: ant.anexosExtras.map((item, i) =>
+        i === idx ? { ...item, [campo]: valor } : item,
+      ),
+    }))
+  }
+
+  const removerAnexoExtra = (idx: number) => {
+    setDadosTrabalho((ant) => ({
+      ...ant,
+      anexosExtras: ant.anexosExtras.filter((_, i) => i !== idx),
+    }))
+  }
+
   const trocarFonte = (novaFonte: string) => {
     setFonteAtual(novaFonte)
     if (editor) {
@@ -1000,16 +1895,24 @@ export function App() {
   }
 
   const irParaElementoId = (elementId: string) => {
-    document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setModoVisualizacao('folhas')
+    if (window.innerWidth < 1100) setPainelLateralAberto(false)
+    window.setTimeout(() => {
+      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 30)
   }
 
   const irParaSecao = (pos: number) => {
     if (!editor) return
-    editor.chain().focus().setTextSelection(pos).run()
-    const domNode = editor.view.domAtPos(pos).node as HTMLElement
-    const elementoAlvo =
-      domNode.nodeType === Node.ELEMENT_NODE ? domNode : domNode.parentElement
-    elementoAlvo?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setModoVisualizacao('escrever')
+    if (window.innerWidth < 1100) setPainelLateralAberto(false)
+    window.setTimeout(() => {
+      editor.chain().focus().setTextSelection(pos).run()
+      const domNode = editor.view.domAtPos(pos).node as HTMLElement
+      const elementoAlvo =
+        domNode.nodeType === Node.ELEMENT_NODE ? domNode : domNode.parentElement
+      elementoAlvo?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 30)
   }
 
   const exportarPdfLimpo = () => {
@@ -1041,11 +1944,13 @@ export function App() {
         <head>
           <meta charset="utf-8" />
           <title>${dadosTrabalho.titulo.trim() || 'Trabalho MDT UFSM'}</title>
+          <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
           <style>
             @page {
               size: A4 portrait;
               margin: 0;
             }
+            @page paisagem { size: A4 landscape; margin: 0; }
             * { box-sizing: border-box; }
             body {
               margin: 0;
@@ -1071,6 +1976,7 @@ export function App() {
             .pdf-paisagem {
               width: 29.7cm;
               height: 21cm;
+              page: paisagem;
             }
             .page-number {
               position: absolute;
@@ -1117,23 +2023,35 @@ export function App() {
             .sumario-titulo-1 { font-weight: 700; text-transform: uppercase; }
             .sumario-titulo-2 { font-weight: 400; text-transform: uppercase; padding-left: 14pt; }
             .sumario-titulo-3 { font-weight: 700; text-transform: none; padding-left: 28pt; }
+            .sumario-titulo-4 { font-weight: 400; text-transform: none; padding-left: 42pt; }
             .referencias-lista { display: flex; flex-direction: column; gap: 12pt; }
             .referencias-lista p, .referencia-item { margin: 0; text-align: left; text-indent: 0; line-height: 1.15; font-size: 12pt; }
             .pos-titulo-numerado { text-align: center; font-weight: 700; text-transform: uppercase; line-height: 1.5; margin: 0 0 24pt; font-size: 12pt; }
             .pos-texto-justificado p, .glossario-item { margin: 0 0 12pt; text-align: justify; text-indent: 1.25cm; line-height: 1.5; font-size: 12pt; }
+            .page-content-flow { counter-reset: mdt-alinea; }
+            .page-content-flow h1, .page-content-flow h2, .page-content-flow h3, .page-content-flow h4, .page-content-flow p:not(.mdt-alinea):not(.mdt-subalinea) { counter-reset: mdt-alinea; }
+            .page-content-flow p.mdt-alinea { counter-increment: mdt-alinea; margin: 0 0 6pt; padding-left: 1.85cm; text-indent: -0.6cm; text-align: justify; line-height: 1.5; }
+            .page-content-flow p.mdt-alinea::before { content: counter(mdt-alinea, lower-alpha) ") "; font-weight: 400; }
+            .page-content-flow p.mdt-subalinea { margin: 0 0 6pt; padding-left: 2.35cm; text-indent: -0.5cm; text-align: justify; line-height: 1.5; }
+            .page-content-flow p.mdt-subalinea::before { content: "- "; font-weight: 400; }
             .page-content-flow blockquote { margin: 12pt 0 12pt 4cm; padding: 0; font-size: 10pt; line-height: 1; text-align: justify; text-indent: 0; }
             .page-content-flow blockquote p { margin: 0; font-size: 10pt; line-height: 1; text-align: justify; text-indent: 0; }
-            .page-content-flow p.nota-rodape-bloco { position: relative; margin: 14pt 0 12pt; padding-top: 6pt; font-size: 10pt; line-height: 1.15; text-align: justify; text-indent: 0; }
-            .page-content-flow p.nota-rodape-bloco::before { content: ""; position: absolute; top: 0; left: 0; width: 5cm; border-top: 1px solid #000000; }
-            .page-content-flow p.bloco-mdt-titulo, .page-content-flow p.bloco-mdt-fonte { font-size: 10pt; font-weight: 400; font-style: normal; line-height: 1.15; text-align: left; text-indent: 0; margin: 4pt 0; }
-            .page-content-flow img.figura-imagem { display: block; max-width: 100%; max-height: 14cm; width: auto; height: auto; margin: 6pt auto; }
+            .page-content-flow p.nota-rodape-bloco { position: relative; margin: 4pt 0 4pt; padding-top: 5pt; font-size: 10pt; line-height: 1.15; text-align: justify; text-indent: 0; }
+            .page-content-flow p.nota-rodape-bloco:first-child::before { content: ""; position: absolute; top: 0; left: 0; width: 5cm; border-top: 1px solid #000000; }
+            .page-content-flow p.bloco-mdt-titulo { font-size: 10pt; font-weight: 400; font-style: normal; line-height: 1.15; text-align: left; text-indent: 0; margin: 4pt 0; break-after: avoid; page-break-after: avoid; }
+            .page-content-flow p.bloco-mdt-fonte { font-size: 10pt; font-weight: 400; font-style: normal; line-height: 1.15; text-align: left; text-indent: 0; margin: 4pt 0; break-before: avoid; page-break-before: avoid; }
+            .page-content-flow img.figura-imagem { display: block; max-width: 100%; max-height: 13.5cm; width: auto; height: auto; margin: 6pt auto; break-inside: avoid; page-break-inside: avoid; }
+            .page-content-flow .quadro-tabela { width: 100%; border-collapse: collapse; font-size: 10pt; line-height: 1.25; }
+            .page-content-flow .quadro-tabela th, .page-content-flow .quadro-tabela td { border: 1px solid #111111; padding: 6pt 8pt; text-align: left; }
             .page-content-flow .tabela-ibge { width: 100%; border-collapse: collapse; border-top: 1.5px solid #111111; border-bottom: 1.5px solid #111111; font-size: 10pt; line-height: 1.25; }
-            .page-content-flow .tabela-ibge th, .page-content-flow .tabela-ibge td { border-left: none; border-right: none; border-top: none; border-bottom: 1px solid #9ca3af; padding: 6pt 8pt; text-align: left; }
+            .page-content-flow .tabela-ibge.tabela-parte-continua { border-bottom: none; }
+            .page-content-flow .tabela-ibge th, .page-content-flow .tabela-ibge td { border-left: none; border-right: none; border-top: none; border-bottom: none; padding: 6pt 8pt; text-align: left; }
             .page-content-flow .tabela-ibge th { font-weight: 700; border-bottom: 1.5px solid #111111; }
             .page-content-flow .tabela-ibge tr:last-child td { border-bottom: none; }
-            .page-content-flow h1 { font-size: 12pt; font-weight: 700; text-transform: uppercase; text-align: left; margin: 24pt 0 12pt; line-height: 1.5; }
+            .page-content-flow h1 { font-size: 12pt; font-weight: 700; text-transform: uppercase; text-align: left; margin: 18pt 0 12pt; line-height: 1.5; }
             .page-content-flow h2 { font-size: 12pt; font-weight: 400; text-transform: uppercase; text-align: left; margin: 18pt 0 12pt; line-height: 1.5; }
             .page-content-flow h3 { font-size: 12pt; font-weight: 700; font-style: normal; text-transform: none; text-align: left; margin: 18pt 0 12pt; line-height: 1.5; }
+            .page-content-flow h4 { font-size: 12pt; font-weight: 400; font-style: normal; text-transform: none; text-align: left; margin: 18pt 0 12pt; line-height: 1.5; }
             .page-content-flow p { margin: 0 0 12pt; text-align: justify; text-indent: 1.25cm; line-height: 1.5; }
           </style>
         </head>
@@ -1156,631 +2074,66 @@ export function App() {
   const exportarDocx = async () => {
     if (!editor) return
     setStatusSalvo('Gerando arquivo .docx...')
-
     try {
-      const urlDocx = 'https://esm.sh/docx@8.5.0'
-      const docxMod: Record<string, any> = await import(/* @vite-ignore */ urlDocx)
-      const {
-        Document,
-        Packer,
-        Paragraph,
-        TextRun,
-        AlignmentType,
-        HeadingLevel,
-        PageBreak,
-        Table,
-        TableRow,
-        TableCell,
-        WidthType,
-        BorderStyle,
-      } = docxMod
-
-      const filhosDom = Array.from(editor.view.dom.children) as HTMLElement[]
-      const filhosRefDom = editorReferencias
-        ? (Array.from(editorReferencias.view.dom.children) as HTMLElement[])
-        : []
-
-      const extrairRuns = (el: HTMLElement, tamanhoPt = 12): (typeof TextRun)[] => {
-        const runs: (typeof TextRun)[] = []
-        const caminhar = (no: ChildNode, negrito: boolean, italico: boolean) => {
-          if (no.nodeType === Node.TEXT_NODE) {
-            const val = no.textContent || ''
-            if (val) {
-              runs.push(
-                new TextRun({
-                  text: val,
-                  bold: negrito,
-                  italics: italico,
-                  size: tamanhoPt * 2,
-                  font: 'Times New Roman',
-                }),
-              )
-            }
-          } else if (no.nodeType === Node.ELEMENT_NODE) {
-            const tag = (no as HTMLElement).tagName.toUpperCase()
-            const proxNegrito = negrito || tag === 'STRONG' || tag === 'B'
-            const proxItalico = italico || tag === 'EM' || tag === 'I'
-            Array.from(no.childNodes).forEach((filho) => caminhar(filho, proxNegrito, proxItalico))
-          }
-        }
-        Array.from(el.childNodes).forEach((filho) => caminhar(filho, false, false))
-        return runs.length > 0
-          ? runs
-          : [new TextRun({ text: '', size: tamanhoPt * 2, font: 'Times New Roman' })]
-      }
-
-      const secoesDocx: unknown[] = []
-
-      const tituloCompleto = dadosTrabalho.subtitulo.trim()
-        ? `${dadosTrabalho.titulo.trim() || 'TÍTULO DO TRABALHO'}: ${dadosTrabalho.subtitulo.trim()}`
-        : dadosTrabalho.titulo.trim() || 'TÍTULO DO TRABALHO'
-
-      secoesDocx.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 120 },
-          children: [
-            new TextRun({
-              text: 'UNIVERSIDADE FEDERAL DE SANTA MARIA',
-              bold: true,
-              size: 28,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 120 },
-          children: [
-            new TextRun({
-              text: (dadosTrabalho.centroEnsino.trim() || '[NOME DO CENTRO DE ENSINO]').toUpperCase(),
-              size: 26,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 1200 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.programaOuCurso.trim()
-                ? `PROGRAMA DE PÓS-GRADUAÇÃO EM ${dadosTrabalho.programaOuCurso.trim().toUpperCase()}`
-                : '[NOME DO PROGRAMA OU CURSO]',
-              size: 26,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 1200 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.autor.trim() || 'Nome completo do autor',
-              size: 28,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 1800 },
-          children: [
-            new TextRun({
-              text: tituloCompleto.toUpperCase(),
-              bold: true,
-              size: 28,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 80 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.local.trim() || 'Santa Maria, RS',
-              size: 26,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 0 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.ano.trim() || '2026',
-              size: 26,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({ children: [new PageBreak()] }),
-      )
-
-      secoesDocx.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 1200 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.autor.trim() || 'Nome completo do autor',
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 1200 },
-          children: [
-            new TextRun({
-              text: tituloCompleto.toUpperCase(),
-              bold: true,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.JUSTIFIED,
-          indent: { left: 3969 },
-          spacing: { line: 276, after: 480 },
-          children: [
-            new TextRun({
-              text: montarNotaApresentacao(dadosTrabalho),
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.LEFT,
-          indent: { left: 3969 },
-          spacing: { line: 276, after: 1200 },
-          children: [
-            new TextRun({
-              text: `Orientador(a): ${dadosTrabalho.orientador.trim() || '[Nome completo do orientador]'}`,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 80 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.local.trim() || 'Santa Maria, RS',
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 0 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.ano.trim() || '2026',
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({ children: [new PageBreak()] }),
-      )
-
-      secoesDocx.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 720 },
-          children: [
-            new TextRun({
-              text: (dadosTrabalho.autor.trim() || 'NOME COMPLETO DO AUTOR').toUpperCase(),
-              bold: true,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 720 },
-          children: [
-            new TextRun({
-              text: tituloCompleto.toUpperCase(),
-              bold: true,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.JUSTIFIED,
-          indent: { left: 3969 },
-          spacing: { line: 276, after: 480 },
-          children: [
-            new TextRun({
-              text: montarNotaApresentacao(dadosTrabalho),
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 480 },
-          children: [
-            new TextRun({
-              text: `Aprovada em ${dadosTrabalho.dataAprovacao.trim() || '[dia] de [mês] de [ano]'}:`,
-              bold: true,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 360 },
-          children: [
-            new TextRun({
-              text: `________________________________________\n${dadosTrabalho.orientador.trim() || 'Nome completo, titulação (UFSM)'} (Presidente/Orientador)`,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 360 },
-          children: [
-            new TextRun({
-              text: `________________________________________\n${dadosTrabalho.banca1.trim() || 'Nome completo, titulação (Instituição)'}`,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 720 },
-          children: [
-            new TextRun({
-              text: `________________________________________\n${dadosTrabalho.banca2.trim() || 'Nome completo, titulação (Instituição)'}`,
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 80 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.local.trim() || 'Santa Maria, RS',
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { line: 276, after: 0 },
-          children: [
-            new TextRun({
-              text: dadosTrabalho.ano.trim() || '2026',
-              size: 24,
-              font: 'Times New Roman',
-            }),
-          ],
-        }),
-        new Paragraph({ children: [new PageBreak()] }),
-      )
-
-      if (dadosTrabalho.resumoTexto.trim()) {
-        secoesDocx.push(
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { line: 360, after: 360 },
-            children: [
-              new TextRun({
-                text: 'RESUMO',
-                bold: true,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { line: 276, after: 360 },
-            children: [
-              new TextRun({
-                text: `${tituloCompleto.toUpperCase()}\nAUTOR(A): ${dadosTrabalho.autor.trim() || 'Incluir nome'}\nORIENTADOR(A): ${dadosTrabalho.orientador.trim() || 'Incluir nome'}`,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.JUSTIFIED,
-            spacing: { line: 276, after: 360 },
-            children: [
-              new TextRun({
-                text: dadosTrabalho.resumoTexto.trim(),
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.LEFT,
-            spacing: { line: 276, after: 0 },
-            children: [
-              new TextRun({
-                text: 'Palavras-chave: ',
-                bold: true,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-              new TextRun({
-                text: dadosTrabalho.palavrasChave.trim() || 'Palavra 1. Palavra 2. Palavra 3.',
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({ children: [new PageBreak()] }),
-        )
-      }
-
-      if (dadosTrabalho.abstractTexto.trim()) {
-        const tituloEn = dadosTrabalho.subtituloIngles.trim()
-          ? `${dadosTrabalho.tituloIngles.trim() || 'TITLE OF THE WORK'}: ${dadosTrabalho.subtituloIngles.trim()}`
-          : dadosTrabalho.tituloIngles.trim() || 'TITLE OF THE WORK'
-        secoesDocx.push(
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { line: 360, after: 360 },
-            children: [
-              new TextRun({
-                text: 'ABSTRACT',
-                bold: true,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { line: 276, after: 360 },
-            children: [
-              new TextRun({
-                text: `${tituloEn.toUpperCase()}\nAUTHOR: ${dadosTrabalho.autor.trim() || 'Include name'}\nADVISOR: ${dadosTrabalho.orientador.trim() || 'Include name'}`,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.JUSTIFIED,
-            spacing: { line: 276, after: 360 },
-            children: [
-              new TextRun({
-                text: dadosTrabalho.abstractTexto.trim(),
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({
-            alignment: AlignmentType.LEFT,
-            spacing: { line: 276, after: 0 },
-            children: [
-              new TextRun({
-                text: 'Keywords: ',
-                bold: true,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-              new TextRun({
-                text: dadosTrabalho.keywords.trim() || 'Keyword 1. Keyword 2. Keyword 3.',
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-          new Paragraph({ children: [new PageBreak()] }),
-        )
-      }
-
-      for (const el of filhosDom) {
-        const textoBloco = (el.textContent || '').trim()
-        if (!textoBloco && el.tagName !== 'TABLE') continue
-
-        if (el.tagName === 'H1') {
-          secoesDocx.push(
-            new Paragraph({
-              heading: HeadingLevel.HEADING_1,
-              spacing: { before: 480, after: 240, line: 360 },
-              children: [
-                new TextRun({
-                  text: textoBloco.toUpperCase(),
-                  bold: true,
-                  size: 24,
-                  font: 'Times New Roman',
-                }),
-              ],
-            }),
-          )
-        } else if (el.tagName === 'H2') {
-          secoesDocx.push(
-            new Paragraph({
-              heading: HeadingLevel.HEADING_2,
-              spacing: { before: 360, after: 240, line: 360 },
-              children: [
-                new TextRun({
-                  text: textoBloco.toUpperCase(),
-                  bold: false,
-                  size: 24,
-                  font: 'Times New Roman',
-                }),
-              ],
-            }),
-          )
-        } else if (el.tagName === 'H3') {
-          secoesDocx.push(
-            new Paragraph({
-              heading: HeadingLevel.HEADING_3,
-              spacing: { before: 360, after: 240, line: 360 },
-              children: [
-                new TextRun({
-                  text: textoBloco,
-                  bold: true,
-                  size: 24,
-                  font: 'Times New Roman',
-                }),
-              ],
-            }),
-          )
-        } else if (el.tagName === 'BLOCKQUOTE') {
-          secoesDocx.push(
-            new Paragraph({
-              alignment: AlignmentType.JUSTIFIED,
-              indent: { left: 2268 },
-              spacing: { line: 240, after: 240 },
-              children: extrairRuns(el, 10),
-            }),
-          )
-        } else if (el.tagName === 'TABLE') {
-          const linhasHtml = Array.from(el.querySelectorAll('tr'))
-          const rowsDocx = linhasHtml.map(
-            (tr) =>
-              new TableRow({
-                children: Array.from(tr.children).map(
-                  (cel) =>
-                    new TableCell({
-                      width: {
-                        size: 100 / Math.max(1, tr.children.length),
-                        type: WidthType.PERCENTAGE,
-                      },
-                      borders: {
-                        top: { style: BorderStyle.SINGLE, size: 6, color: '111111' },
-                        bottom: { style: BorderStyle.SINGLE, size: 6, color: '111111' },
-                        left: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-                        right: { style: BorderStyle.NONE, size: 0, color: 'auto' },
-                      },
-                      children: [
-                        new Paragraph({
-                          spacing: { line: 240, after: 0 },
-                          children: [
-                            new TextRun({
-                              text: (cel.textContent || '').trim(),
-                              bold: cel.tagName.toUpperCase() === 'TH',
-                              size: 20,
-                              font: 'Times New Roman',
-                            }),
-                          ],
-                        }),
-                      ],
-                    }),
-                ),
-              }),
-          )
-          if (rowsDocx.length > 0) {
-            secoesDocx.push(
-              new Table({
-                width: { size: 100, type: WidthType.PERCENTAGE },
-                rows: rowsDocx,
-              }),
-            )
-          }
-        } else if (ehBlocoNotaRodape(el, textoBloco)) {
-          secoesDocx.push(
-            new Paragraph({
-              alignment: AlignmentType.JUSTIFIED,
-              spacing: { line: 240, before: 240, after: 200 },
-              children: extrairRuns(el, 10),
-            }),
-          )
-        } else {
-          secoesDocx.push(
-            new Paragraph({
-              alignment: AlignmentType.JUSTIFIED,
-              indent: { firstLine: 709 },
-              spacing: { line: 360, after: 240 },
-              children: extrairRuns(el, 12),
-            }),
-          )
-        }
-      }
-
-      if (filhosRefDom.some((el) => (el.textContent || '').trim().length > 0)) {
-        secoesDocx.push(
-          new Paragraph({ children: [new PageBreak()] }),
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { line: 360, after: 360 },
-            children: [
-              new TextRun({
-                text: 'REFERÊNCIAS',
-                bold: true,
-                size: 24,
-                font: 'Times New Roman',
-              }),
-            ],
-          }),
-        )
-
-        for (const el of filhosRefDom) {
-          const tRef = (el.textContent || '').trim()
-          if (!tRef) continue
-          secoesDocx.push(
-            new Paragraph({
-              alignment: AlignmentType.LEFT,
-              spacing: { line: 240, after: 200 },
-              children: extrairRuns(el, 12),
-            }),
-          )
-        }
-      }
-
-      const doc = new Document({
-        sections: [
-          {
-            properties: {
-              page: {
-                size: { width: 11906, height: 16838 },
-                margin: { top: 1701, right: 1134, bottom: 1134, left: 1701 },
-              },
-            },
-            children: secoesDocx,
-          },
-        ],
+      const htmls: string[] = []
+      const entradas: OrientacaoPagina[] = []
+      paginasTextuais.forEach((pagina, i) => {
+        const o = orientacaoPorFolha[folhasPreTextuaisContadas + i + 1] || 'retrato'
+        pagina.corpo.forEach((h) => {
+          htmls.push(h)
+          entradas.push(o)
+        })
       })
-
-      const blob = await Packer.toBlob(doc)
+      const orientacaoBlocos: OrientacaoPagina[] = []
+      let k = 0
+      for (const el of Array.from(editor.view.dom.children) as HTMLElement[]) {
+        if (ehBlocoNotaRodape(el, (el.textContent || '').trim())) {
+          orientacaoBlocos.push('retrato')
+          continue
+        }
+        orientacaoBlocos.push(entradas[k] || 'retrato')
+        if (el.tagName === 'TABLE') {
+          while (
+            k < htmls.length &&
+            !(htmls[k].startsWith('<table') && !htmls[k].includes('tabela-parte-continua'))
+          )
+            k++
+        }
+        k++
+      }
+      //console.log('Blocos paginados:', orientacaoBlocos.length, '| blocos do editor:', editor.view.dom.children.length)
+      const blob = await gerarDocx({
+        dados: dadosTrabalho,
+        corpo: Array.from(editor.view.dom.children) as HTMLElement[],
+        referencias: editorReferencias
+          ? (Array.from(editorReferencias.view.dom.children) as HTMLElement[])
+          : [],
+        fonte: /arial|sans|helvetica/i.test(fonteAtual) ? 'Arial' : 'Times New Roman',
+        notaApresentacao: montarNotaApresentacao(dadosTrabalho),
+        sumario: entradasSumario,
+        apendices: todosApendices,
+        anexos: todosAnexos,
+        ehNota: ehBlocoNotaRodape,
+        formula: formatarExpressaoLegivel,
+        orientacaoBlocos,
+      })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
       link.download = 'trabalho-mdt-ufsm.docx'
       link.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
       setStatusSalvo('Arquivo .docx exportado com sucesso')
-    } catch {
-      setStatusSalvo(
-        'Não foi possível gerar o .docx agora (verifique sua conexão para carregar a biblioteca)',
-      )
+    } catch (erro) {
+      console.error('Erro ao exportar .docx:', erro)
+      setStatusSalvo('Não foi possível gerar o .docx (veja o console do navegador)')
     }
   }
 
   const exportarJson = () => {
     if (!editor) return
     const dados = {
-      versao: 27,
+      versao: 43,
       atualizadoEm: new Date().toISOString(),
       fontePadrao: fonteAtual,
       dadosTrabalho,
@@ -1815,7 +2168,16 @@ export function App() {
           setFonteAtual(parsed.fontePadrao)
         }
         if (parsed.dadosTrabalho) {
-          const dadosMesclados = { ...DADOS_INICIAIS, ...parsed.dadosTrabalho }
+          const dadosMesclados = {
+            ...DADOS_INICIAIS,
+            ...parsed.dadosTrabalho,
+            apendicesExtras: Array.isArray(parsed.dadosTrabalho.apendicesExtras)
+              ? parsed.dadosTrabalho.apendicesExtras
+              : [],
+            anexosExtras: Array.isArray(parsed.dadosTrabalho.anexosExtras)
+              ? parsed.dadosTrabalho.anexosExtras
+              : [],
+          }
           setDadosTrabalho(dadosMesclados)
           localStorage.setItem(META_STORAGE_KEY, JSON.stringify(dadosMesclados))
         }
@@ -1856,28 +2218,35 @@ export function App() {
     .map((p) => p.trim())
     .filter(Boolean)
 
-  const entradasGlossario = dadosTrabalho.glossarioTexto
-    .split(/\n+/)
-    .map((g) => g.trim())
-    .filter(Boolean)
-
-  const paragrafosApendice = dadosTrabalho.apendiceTexto
+  const entradasAbreviaturas = dadosTrabalho.abreviaturasTexto
     .split(/\n+/)
     .map((a) => a.trim())
     .filter(Boolean)
 
-  const paragrafosAnexo = dadosTrabalho.anexoTexto
+  const entradasSimbolos = dadosTrabalho.simbolosTexto
     .split(/\n+/)
-    .map((ax) => ax.trim())
+    .map((s) => s.trim())
     .filter(Boolean)
 
-  const tituloApendiceFormatado = dadosTrabalho.apendiceTitulo.trim()
-    ? `APÊNDICE A - ${dadosTrabalho.apendiceTitulo.trim().toUpperCase()}`
-    : 'APÊNDICE A - TÍTULO DO APÊNDICE'
+  const entradasListaApendices = dadosTrabalho.listaApendicesTexto
+    .split(/\n+/)
+    .map((a) => a.trim())
+    .filter(Boolean)
 
-  const tituloAnexoFormatado = dadosTrabalho.anexoTitulo.trim()
-    ? `ANEXO A - ${dadosTrabalho.anexoTitulo.trim().toUpperCase()}`
-    : 'ANEXO A - TÍTULO DO ANEXO'
+  const entradasListaAnexos = dadosTrabalho.listaAnexosTexto
+    .split(/\n+/)
+    .map((a) => a.trim())
+    .filter(Boolean)
+
+  const linhasErrata = dadosTrabalho.errataTexto
+    .split(/\n+/)
+    .map((e) => e.trim())
+    .filter(Boolean)
+
+  const entradasGlossario = dadosTrabalho.glossarioTexto
+    .split(/\n+/)
+    .map((g) => g.trim())
+    .filter(Boolean)
 
   const entradasSumario: {
     id: string
@@ -1912,40 +2281,204 @@ export function App() {
           },
         ]
       : []),
-    ...(dadosTrabalho.incluirApendice && folhaApendiceNum !== null
-      ? [
-          {
-            id: 'sumario-apendice',
-            nivel: 1,
-            texto: tituloApendiceFormatado,
-            folha: folhaApendiceNum,
-            alvoId: 'folha-apendice',
-          },
-        ]
-      : []),
-    ...(dadosTrabalho.incluirAnexo && folhaAnexoNum !== null
-      ? [
-          {
-            id: 'sumario-anexo',
-            nivel: 1,
-            texto: tituloAnexoFormatado,
-            folha: folhaAnexoNum,
-            alvoId: 'folha-anexo',
-          },
-        ]
-      : []),
+    ...apendicesComFolha.map((ap) => ({
+      id: `sumario-${ap.elementId}`,
+      nivel: 1,
+      texto: ap.tituloFormatado,
+      folha: ap.folha,
+      alvoId: ap.elementId,
+    })),
+    ...anexosComFolha.map((ax) => ({
+      id: `sumario-${ax.elementId}`,
+      nivel: 1,
+      texto: ax.tituloFormatado,
+      folha: ax.folha,
+      alvoId: ax.elementId,
+    })),
   ]
 
   return (
     <div className="app-container">
       <header className="topbar">
-        <div>
-          <h1 className="brand-title">Editor MDT UFSM</h1>
-          <p className="brand-subtitle">Exportação PDF e DOCX, seções, tabelas e folhas A4</p>
+        <div className="titlebar">
+          <div className="titlebar-start">
+            <button
+              type="button"
+              className="icon-btn"
+              title={painelLateralAberto ? 'Ocultar painel lateral' : 'Mostrar painel lateral'}
+              aria-label={painelLateralAberto ? 'Ocultar painel lateral' : 'Mostrar painel lateral'}
+              aria-pressed={painelLateralAberto}
+              onClick={() => setPainelLateralAberto((v) => !v)}
+            >
+              <PanelLeft size={18} />
+            </button>
+            <span className="app-mark" aria-hidden="true">
+              <FileText size={18} />
+            </span>
+            <div className="doc-identity">
+              <h1 className="brand-title" title={dadosTrabalho.titulo.trim() || 'Trabalho sem título'}>
+                {dadosTrabalho.titulo.trim() || 'Trabalho sem título'}
+              </h1>
+              <p className="brand-subtitle">
+                Editor MDT UFSM · {dadosTrabalho.tipoTrabalho} · {statusSalvo}
+              </p>
+            </div>
+          </div>
+
+          <div className="titlebar-actions">
+              <button type="button" className="btn btn-quiet" title="Salvar o trabalho em arquivo .json" onClick={exportarJson}>
+                <Download size={15} />
+                <span className="btn-label">Salvar</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-quiet"
+                title="Abrir um trabalho salvo em .json"
+                onClick={() => inputArquivoRef.current?.click()}
+              >
+                <FolderOpen size={15} />
+                <span className="btn-label">Abrir</span>
+              </button>
+
+              <input
+                ref={inputArquivoRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={importarJson}
+                style={{ display: 'none' }}
+              />
+
+              <button
+                type="button"
+                title="Gerar PDF limpo das folhas A4"
+                className="btn"
+                onClick={exportarPdfLimpo}
+              >
+                <FileDown size={15} />
+                <span className="btn-label">PDF</span>
+              </button>
+
+              <button
+                type="button"
+                title="Exportar documento no formato Word (.docx)"
+                className="btn btn-primary"
+                onClick={exportarDocx}
+              >
+                <FileDown size={15} />
+                <span className="btn-label">Exportar .docx</span>
+              </button>
+
+            <span className="titlebar-sep" aria-hidden="true" />
+
+            <button
+              type="button"
+              className="icon-btn"
+              title={tema === 'escuro' ? 'Usar tema claro' : 'Usar tema escuro'}
+              aria-label={tema === 'escuro' ? 'Usar tema claro' : 'Usar tema escuro'}
+              onClick={() => setTema((t) => (t === 'escuro' ? 'claro' : 'escuro'))}
+            >
+              {tema === 'escuro' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+          </div>
         </div>
 
-        <div className="toolbar">
-          <div className="toolbar-group">
+        <div className="abas-documentos" role="tablist" aria-label="Documentos abertos">
+          {abertos.map((id) => {
+            const meta = biblioteca.find((m) => m.id === id)
+            const nome =
+              id === docAtivoId
+                ? dadosTrabalho.titulo.trim() || 'Sem título'
+                : meta?.nome || 'Sem título'
+            return (
+              <div
+                key={id}
+                role="tab"
+                aria-selected={id === docAtivoId}
+                className={`aba-documento${id === docAtivoId ? ' is-ativa' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="aba-titulo"
+                  title={nome}
+                  onClick={() => void abrirOuAlternarDocumento(id)}
+                >
+                  <FileText size={14} />
+                  <span>{nome}</span>
+                </button>
+                <button
+                  type="button"
+                  className="aba-fechar"
+                  aria-label={`Fechar ${nome}`}
+                  onClick={() => void fecharDocumento(id)}
+                >
+                  ×
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            className="aba-acao"
+            title="Novo documento"
+            onClick={() => void criarNovoDocumento()}
+          >
+            <Plus size={14} />
+          </button>
+          <div className="aba-menu-wrap">
+            <button
+              type="button"
+              className="aba-acao aba-acao-texto"
+              onClick={() => setMenuArquivosAberto((v) => !v)}
+            >
+              <FolderOpen size={14} />
+              <span>Arquivos</span>
+            </button>
+            {menuArquivosAberto && (
+              <div className="aba-menu">
+                {biblioteca.length === 0 ? (
+                  <p className="aba-menu-vazio">Nenhum documento salvo.</p>
+                ) : (
+                  biblioteca.map((m) => (
+                    <div key={m.id} className="aba-menu-item">
+                      <button
+                        type="button"
+                        className="aba-menu-abrir"
+                        onClick={() => void abrirOuAlternarDocumento(m.id)}
+                      >
+                        <span className="aba-menu-nome">
+                          {m.id === docAtivoId ? dadosTrabalho.titulo.trim() || 'Sem título' : m.nome}
+                        </span>
+                        <span className="aba-menu-info">
+                          {abertos.includes(m.id) ? 'aberto · ' : ''}
+                          {new Date(m.atualizadoEm).toLocaleString('pt-BR')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="aba-menu-excluir"
+                        title="Excluir definitivamente"
+                        onClick={() => void excluirDocumentoDaBiblioteca(m.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div
+          className="toolbar"
+          role="toolbar"
+          aria-label="Formatação do texto"
+          onClickCapture={() => {
+            if (modoVisualizacao === 'folhas') setModoVisualizacao('escrever')
+          }}
+        >
+          <div className="toolbar-group" aria-label="Fonte e destaque">
             <select
               aria-label="Selecionar fonte do MDT"
               className="font-select"
@@ -1958,7 +2491,9 @@ export function App() {
                 </option>
               ))}
             </select>
+          </div>
 
+          <div className="toolbar-group" aria-label="Negrito e itálico">
             <button
               type="button"
               title="Negrito"
@@ -1993,12 +2528,35 @@ export function App() {
           <div className="toolbar-group">
             <button
               type="button"
+              title="Parágrafo normal do MDT (recuo de 1,25 cm, justificado)"
+              className={`btn ${
+                editor?.isActive('paragraph') &&
+                !editor?.isActive('paragraph', { class: 'mdt-alinea' }) &&
+                !editor?.isActive('paragraph', { class: 'mdt-subalinea' })
+                  ? 'is-active'
+                  : ''
+              }`}
+              onClick={() =>
+                editor
+                  ?.chain()
+                  .focus()
+                  .setParagraph()
+                  .updateAttributes('paragraph', { class: null })
+                  .run()
+              }
+            >
+              <Type size={15} />
+              <span className="btn-label btn-label-opcional">Parágrafo</span>
+            </button>
+
+            <button
+              type="button"
               title="Seção primária (1 INTRODUÇÃO): maiúsculas e negrito"
               className={`btn ${editor?.isActive('heading', { level: 1 }) ? 'is-active' : ''}`}
               onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
             >
               <Heading1 size={15} />
-              Seção 1
+              <span className="btn-label btn-label-opcional">Seção 1</span>
             </button>
 
             <button
@@ -2008,7 +2566,7 @@ export function App() {
               onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
             >
               <Heading2 size={15} />
-              Seção 2
+              <span className="btn-label btn-label-opcional">Seção 2</span>
             </button>
 
             <button
@@ -2018,9 +2576,58 @@ export function App() {
               onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
             >
               <Heading3 size={15} />
-              Seção 3
+              <span className="btn-label btn-label-opcional">Seção 3</span>
             </button>
 
+            <button
+              type="button"
+              title="Seção quaternária (1.1.1.1 ...): minúsculas sem negrito"
+              className={`btn ${editor?.isActive('heading', { level: 4 }) ? 'is-active' : ''}`}
+              onClick={() => editor?.chain().focus().toggleHeading({ level: 4 }).run()}
+            >
+              <Heading4 size={15} />
+              <span className="btn-label btn-label-opcional">Seção 4</span>
+            </button>
+
+            <button
+              type="button"
+              title="Alínea no padrão MDT: a), b), c) com recuo"
+              className={`btn ${editor?.isActive('paragraph', { class: 'mdt-alinea' }) ? 'is-active' : ''}`}
+              onClick={() => {
+                const ativo = editor?.isActive('paragraph', { class: 'mdt-alinea' })
+                editor
+                  ?.chain()
+                  .focus()
+                  .setParagraph()
+                  .updateAttributes('paragraph', { class: ativo ? null : 'mdt-alinea' })
+                  .run()
+              }}
+            >
+              <List size={15} />
+              <span className="btn-label">Alínea</span>
+            </button>
+
+            <button
+              type="button"
+              title="Subalínea no padrão MDT: hífen (-) sob a primeira letra da alínea"
+              className={`btn ${editor?.isActive('paragraph', { class: 'mdt-subalinea' }) ? 'is-active' : ''}`}
+              onClick={() => {
+                const ativo = editor?.isActive('paragraph', { class: 'mdt-subalinea' })
+                editor
+                  ?.chain()
+                  .focus()
+                  .setParagraph()
+                  .updateAttributes('paragraph', { class: ativo ? null : 'mdt-subalinea' })
+                  .run()
+              }}
+            >
+              <CornerDownRight size={15} />
+              <span className="btn-label">Subalínea</span>
+            </button>
+
+          </div>
+
+          <div className="toolbar-group" aria-label="Citações e notas">
             <button
               type="button"
               title="Citação direta com mais de 3 linhas (recuo 4 cm, fonte 10, espaço simples)"
@@ -2028,7 +2635,37 @@ export function App() {
               onClick={() => editor?.chain().focus().toggleBlockquote().run()}
             >
               <Quote size={15} />
-              Citação longa
+              <span className="btn-label">Citação longa</span>
+            </button>
+
+            <button
+              type="button"
+              title="Inserir supressão em citação [...]"
+              className="btn"
+              onClick={inserirSupressaoCitacao}
+            >
+              <MinusSquare size={15} />
+              <span className="btn-label">[...]</span>
+            </button>
+
+            <button
+              type="button"
+              title="Destacar seleção em negrito e inserir [grifo nosso]"
+              className="btn"
+              onClick={() => aplicarGrifoCitacao('[grifo nosso]')}
+            >
+              <Highlighter size={15} />
+              <span className="btn-label">Grifo nosso</span>
+            </button>
+
+            <button
+              type="button"
+              title="Destacar seleção em negrito e inserir [grifo do autor]"
+              className="btn"
+              onClick={() => aplicarGrifoCitacao('[grifo do autor]')}
+            >
+              <Highlighter size={15} />
+              <span className="btn-label">Grifo do autor</span>
             </button>
 
             <button
@@ -2038,7 +2675,7 @@ export function App() {
               onClick={inserirReferenciaCurta}
             >
               <BookMarked size={15} />
-              Ref. curta
+              <span className="btn-label">Ref. curta</span>
             </button>
 
             <button
@@ -2048,16 +2685,7 @@ export function App() {
               onClick={inserirNotaRodape}
             >
               <FileText size={15} />
-              Nota rodapé
-            </button>
-
-            <button
-              type="button"
-              className={`btn ${editor?.isActive('paragraph') ? 'is-active' : ''}`}
-              onClick={() => editor?.chain().focus().setParagraph().run()}
-            >
-              <Type size={15} />
-              Parágrafo
+              <span className="btn-label">Nota rodapé</span>
             </button>
           </div>
 
@@ -2069,7 +2697,7 @@ export function App() {
               onClick={() => inserirBlocoMdt('figura')}
             >
               <ImageIcon size={15} />
-              Figura
+              <span className="btn-label btn-label-opcional">Figura</span>
             </button>
 
             <input
@@ -2087,7 +2715,7 @@ export function App() {
               onClick={() => inserirBlocoMdt('quadro')}
             >
               <LayoutGrid size={15} />
-              Quadro
+              <span className="btn-label btn-label-opcional">Quadro</span>
             </button>
 
             <button
@@ -2097,55 +2725,82 @@ export function App() {
               onClick={() => inserirBlocoMdt('tabela')}
             >
               <TableIcon size={15} />
-              Tabela
-            </button>
-          </div>
-
-          <div className="toolbar-group">
-            <button type="button" className="btn btn-primary" onClick={exportarJson}>
-              <Download size={15} />
-              Salvar .json
+              <span className="btn-label btn-label-opcional">Tabela</span>
             </button>
 
             <button
               type="button"
+              title="Inserir equação numerada (aceita fórmula simples ou LaTeX)"
               className="btn"
-              onClick={() => inputArquivoRef.current?.click()}
+              onClick={() => {
+                setEquacaoExpressaoInput('Y = \\beta_0 + \\beta_1 X_1 + \\varepsilon')
+                setEquacaoFonteInput('')
+                setModalEquacaoAberto(true)
+              }}
             >
-              <FolderOpen size={15} />
-              Abrir .json
-            </button>
-
-            <input
-              ref={inputArquivoRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={importarJson}
-              style={{ display: 'none' }}
-            />
-
-            <button
-              type="button"
-              title="Gerar PDF limpo das folhas A4"
-              className="btn btn-export"
-              onClick={exportarPdfLimpo}
-            >
-              <FileDown size={15} />
-              Exportar .pdf
-            </button>
-
-            <button
-              type="button"
-              title="Exportar documento no formato Word (.docx)"
-              className="btn btn-export"
-              onClick={exportarDocx}
-            >
-              <FileDown size={15} />
-              Exportar .docx
+              <Sigma size={15} />
+              <span className="btn-label btn-label-opcional">Equação</span>
             </button>
           </div>
+
         </div>
       </header>
+
+      {modalEquacaoAberto && (
+        <div className="modal-backdrop" onClick={() => setModalEquacaoAberto(false)}>
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={confirmarInsercaoEquacao}
+          >
+            <h2 className="modal-title">Inserir equação numerada</h2>
+            <p className="modal-subtitle">
+              Digite uma expressão simples ou em LaTeX. A numeração (1), (2)... sai alinhada à direita.
+            </p>
+
+            <div className="meta-field" style={{ marginBottom: 10 }}>
+              <label className="meta-label" htmlFor="modalEquacaoExpressao">
+                Expressão ou código LaTeX
+              </label>
+              <textarea
+                id="modalEquacaoExpressao"
+                className="meta-textarea"
+                style={{ minHeight: 72 }}
+                value={equacaoExpressaoInput}
+                onChange={(e) => setEquacaoExpressaoInput(e.target.value)}
+                placeholder={'Ex.: \\frac{1}{n} \\sum_{i=1}^{n} x_i'}
+              />
+            </div>
+
+            <div className="meta-field">
+              <label className="meta-label" htmlFor="modalEquacaoFonte">
+                Fonte / observação opcional (abaixo da equação)
+              </label>
+              <input
+                id="modalEquacaoFonte"
+                type="text"
+                className="meta-input"
+                value={equacaoFonteInput}
+                onChange={(e) => setEquacaoFonteInput(e.target.value)}
+                placeholder="Ex.: Fonte: Elaborado pelo autor (2026)."
+              />
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setModalEquacaoAberto(false)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary">
+                Inserir equação
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {modalTabelaAberto && (
         <div className="modal-backdrop" onClick={() => setModalTabelaAberto(false)}>
@@ -2235,8 +2890,8 @@ export function App() {
         </div>
       )}
 
-      <main className="workspace">
-        <aside className="sidebar">
+      <main className={`workspace ${painelLateralAberto ? '' : 'sidebar-collapsed'}`}>
+        <aside className="sidebar" aria-label="Painel lateral">
           <div className="sidebar-tabs">
             <button
               type="button"
@@ -2299,6 +2954,17 @@ export function App() {
                     Folha de Aprovação (f. {folhaAprovacaoNum})
                   </button>
                 </li>
+                {folhaErrataNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-errata')}
+                      className="outline-item outline-pre"
+                    >
+                      Errata (f. {folhaErrataNum})
+                    </button>
+                  </li>
+                )}
                 {folhaDedicatoriaNum !== null && (
                   <li>
                     <button
@@ -2332,6 +2998,28 @@ export function App() {
                     </button>
                   </li>
                 )}
+                {folhaListaAbreviaturasNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-abreviaturas')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Abreviaturas e Siglas (f. {folhaListaAbreviaturasNum})
+                    </button>
+                  </li>
+                )}
+                {folhaListaSimbolosNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-simbolos')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Símbolos (f. {folhaListaSimbolosNum})
+                    </button>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"
@@ -2350,33 +3038,61 @@ export function App() {
                     Abstract (f. {folhaAbstractNum})
                   </button>
                 </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => irParaElementoId('folha-lista-figuras')}
-                    className="outline-item outline-pre"
-                  >
-                    Lista de Figuras (f. {folhaListaFigurasNum})
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => irParaElementoId('folha-lista-quadros')}
-                    className="outline-item outline-pre"
-                  >
-                    Lista de Quadros (f. {folhaListaQuadrosNum})
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => irParaElementoId('folha-lista-tabelas')}
-                    className="outline-item outline-pre"
-                  >
-                    Lista de Tabelas (f. {folhaListaTabelasNum})
-                  </button>
-                </li>
+                {folhaListaFigurasNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-figuras')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Figuras (f. {folhaListaFigurasNum})
+                    </button>
+                  </li>
+                )}
+                {folhaListaQuadrosNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-quadros')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Quadros (f. {folhaListaQuadrosNum})
+                    </button>
+                  </li>
+                )}
+                {folhaListaTabelasNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-tabelas')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Tabelas (f. {folhaListaTabelasNum})
+                    </button>
+                  </li>
+                )}
+                {folhaListaApendicesNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-apendices')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Apêndices (f. {folhaListaApendicesNum})
+                    </button>
+                  </li>
+                )}
+                {folhaListaAnexosNum !== null && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lista-anexos')}
+                      className="outline-item outline-pre"
+                    >
+                      Lista de Anexos (f. {folhaListaAnexosNum})
+                    </button>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"
@@ -2386,6 +3102,17 @@ export function App() {
                     Sumário (f. {folhaSumarioNum})
                   </button>
                 </li>
+                {dadosTrabalho.incluirLombada && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => irParaElementoId('folha-lombada')}
+                      className="outline-item outline-pre"
+                    >
+                      Lombada (referência)
+                    </button>
+                  </li>
+                )}
               </ul>
 
               <hr className="sidebar-divider" />
@@ -2393,7 +3120,7 @@ export function App() {
 
               {estruturaTextual.length === 0 ? (
                 <p className="outline-empty">
-                  Crie títulos com Seção 1, Seção 2 ou Seção 3 para montar o mapa do corpo do texto.
+                  Crie títulos com Seção 1, Seção 2, Seção 3 ou Seção 4 para montar o mapa do corpo do texto.
                 </p>
               ) : (
                 <ul className="outline-list">
@@ -2407,7 +3134,9 @@ export function App() {
                             ? 'outline-level-2'
                             : item.nivel === 3
                               ? 'outline-level-3'
-                              : ''
+                              : item.nivel === 4
+                                ? 'outline-level-4'
+                                : ''
                         }`}
                         title={item.texto}
                       >
@@ -2441,33 +3170,34 @@ export function App() {
                     </button>
                   </li>
                 )}
-                {folhaApendiceNum !== null && (
-                  <li>
+                {apendicesComFolha.map((ap) => (
+                  <li key={ap.elementId}>
                     <button
                       type="button"
-                      onClick={() => irParaElementoId('folha-apendice')}
+                      onClick={() => irParaElementoId(ap.elementId)}
                       className="outline-item outline-pos"
                     >
-                      Apêndice A (p. {folhaApendiceNum})
+                      Apêndice {ap.letra} (p. {ap.folha})
                     </button>
                   </li>
-                )}
-                {folhaAnexoNum !== null && (
-                  <li>
+                ))}
+                {anexosComFolha.map((ax) => (
+                  <li key={ax.elementId}>
                     <button
                       type="button"
-                      onClick={() => irParaElementoId('folha-anexo')}
+                      onClick={() => irParaElementoId(ax.elementId)}
                       className="outline-item outline-pos"
                     >
-                      Anexo A (p. {folhaAnexoNum})
+                      Anexo {ax.letra} (p. {ax.folha})
                     </button>
                   </li>
-                )}
+                ))}
               </ul>
             </>
           ) : (
             <div className="meta-form">
-              <h2 className="sidebar-title">Identificação (Capa e Folha de Rosto)</h2>
+              <details className="meta-section" open>
+              <summary className="meta-section-title">Identificação (Capa e Folha de Rosto)</summary>
 
               <div className="meta-field">
                 <label className="meta-label" htmlFor="tipoTrabalho">
@@ -2625,8 +3355,10 @@ export function App() {
                 Trabalho financiado pela CAPES (nota automática)
               </label>
 
-              <hr className="sidebar-divider" />
-              <h2 className="sidebar-title">Folha de Aprovação</h2>
+              </details>
+
+              <details className="meta-section">
+              <summary className="meta-section-title">Folha de Aprovação</summary>
 
               <div className="meta-field">
                 <label className="meta-label" htmlFor="dataAprovacao">
@@ -2670,8 +3402,34 @@ export function App() {
                 />
               </div>
 
-              <hr className="sidebar-divider" />
-              <h2 className="sidebar-title">Pré-textuais opcionais</h2>
+              </details>
+
+              <details className="meta-section">
+              <summary className="meta-section-title">Pré-textuais opcionais</summary>
+
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirErrata}
+                  onChange={(e) => atualizarCampo('incluirErrata', e.target.checked)}
+                />
+                Incluir Errata (opcional)
+              </label>
+
+              {dadosTrabalho.incluirErrata && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="errataTexto">
+                    Correções da errata (uma por linha)
+                  </label>
+                  <textarea
+                    id="errataTexto"
+                    className="meta-textarea"
+                    value={dadosTrabalho.errataTexto}
+                    onChange={(e) => atualizarCampo('errataTexto', e.target.value)}
+                    placeholder={'Ex.:\nFolha 12, linha 4: Onde se lê "admimistração" Leia-se "administração"'}
+                  />
+                </div>
+              )}
 
               <label className="meta-checkbox-row">
                 <input
@@ -2761,8 +3519,131 @@ export function App() {
                 </>
               )}
 
-              <hr className="sidebar-divider" />
-              <h2 className="sidebar-title">Resumo e Abstract</h2>
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirListaAbreviaturas}
+                  onChange={(e) => atualizarCampo('incluirListaAbreviaturas', e.target.checked)}
+                />
+                Incluir Lista de Abreviaturas e Siglas (opcional)
+              </label>
+
+              {dadosTrabalho.incluirListaAbreviaturas && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="abreviaturasTexto">
+                    Abreviaturas e siglas (uma por linha)
+                  </label>
+                  <textarea
+                    id="abreviaturasTexto"
+                    className="meta-textarea"
+                    value={dadosTrabalho.abreviaturasTexto}
+                    onChange={(e) => atualizarCampo('abreviaturasTexto', e.target.value)}
+                    placeholder={'Ex.:\nABNT - Associação Brasileira de Normas Técnicas\nUFSM - Universidade Federal de Santa Maria'}
+                  />
+                </div>
+              )}
+
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirListaSimbolos}
+                  onChange={(e) => atualizarCampo('incluirListaSimbolos', e.target.checked)}
+                />
+                Incluir Lista de Símbolos (opcional)
+              </label>
+
+              {dadosTrabalho.incluirListaSimbolos && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="simbolosTexto">
+                    Símbolos e significados (um por linha)
+                  </label>
+                  <textarea
+                    id="simbolosTexto"
+                    className="meta-textarea"
+                    value={dadosTrabalho.simbolosTexto}
+                    onChange={(e) => atualizarCampo('simbolosTexto', e.target.value)}
+                    placeholder={'Ex.:\nα - Nível de significância\n∑ - Somatório'}
+                  />
+                </div>
+              )}
+
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirListaApendices}
+                  onChange={(e) => atualizarCampo('incluirListaApendices', e.target.checked)}
+                />
+                Incluir Lista de Apêndices (opcional)
+              </label>
+
+              {dadosTrabalho.incluirListaApendices && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="listaApendicesTexto">
+                    Apêndices listados (um por linha)
+                  </label>
+                  <textarea
+                    id="listaApendicesTexto"
+                    className="meta-textarea"
+                    value={dadosTrabalho.listaApendicesTexto}
+                    onChange={(e) => atualizarCampo('listaApendicesTexto', e.target.value)}
+                    placeholder={'Ex.:\nAPÊNDICE A - Roteiro de entrevista\nAPÊNDICE B - Termo de aceite'}
+                  />
+                </div>
+              )}
+
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirListaAnexos}
+                  onChange={(e) => atualizarCampo('incluirListaAnexos', e.target.checked)}
+                />
+                Incluir Lista de Anexos (opcional)
+              </label>
+
+              {dadosTrabalho.incluirListaAnexos && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="listaAnexosTexto">
+                    Anexos listados (um por linha)
+                  </label>
+                  <textarea
+                    id="listaAnexosTexto"
+                    className="meta-textarea"
+                    value={dadosTrabalho.listaAnexosTexto}
+                    onChange={(e) => atualizarCampo('listaAnexosTexto', e.target.value)}
+                    placeholder={'Ex.:\nANEXO A - Parecer do comitê de ética\nANEXO B - Regulamento institucional'}
+                  />
+                </div>
+              )}
+
+              <label className="meta-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={dadosTrabalho.incluirLombada}
+                  onChange={(e) => atualizarCampo('incluirLombada', e.target.checked)}
+                />
+                Incluir referência de Lombada (opcional)
+              </label>
+
+              {dadosTrabalho.incluirLombada && (
+                <div className="meta-field">
+                  <label className="meta-label" htmlFor="lombadaTituloCurto">
+                    Título curto na lombada (opcional)
+                  </label>
+                  <input
+                    id="lombadaTituloCurto"
+                    type="text"
+                    className="meta-input"
+                    value={dadosTrabalho.lombadaTituloCurto}
+                    onChange={(e) => atualizarCampo('lombadaTituloCurto', e.target.value)}
+                    placeholder="Se vazio, usa o título principal"
+                  />
+                </div>
+              )}
+
+              </details>
+
+              <details className="meta-section">
+              <summary className="meta-section-title">Resumo e Abstract</summary>
 
               <div className="meta-field">
                 <label className="meta-label" htmlFor="resumoTexto">
@@ -2846,8 +3727,10 @@ export function App() {
                 />
               </div>
 
-              <hr className="sidebar-divider" />
-              <h2 className="sidebar-title">Elementos pós-textuais</h2>
+              </details>
+
+              <details className="meta-section">
+              <summary className="meta-section-title">Elementos pós-textuais</summary>
 
               <label className="meta-checkbox-row">
                 <input
@@ -2879,7 +3762,7 @@ export function App() {
                   checked={dadosTrabalho.incluirApendice}
                   onChange={(e) => atualizarCampo('incluirApendice', e.target.checked)}
                 />
-                Incluir Apêndice (opcional)
+                Incluir Apêndice(s) (opcional)
               </label>
 
               {dadosTrabalho.incluirApendice && (
@@ -2910,6 +3793,84 @@ export function App() {
                       placeholder="Texto elaborado pelo próprio autor..."
                     />
                   </div>
+
+                  {dadosTrabalho.apendicesExtras.map((extra, idx) => {
+                    const letra = indiceParaLetra(idx + 1)
+                    return (
+                      <div
+                        key={`extra-ap-${letra}`}
+                        style={{
+                          paddingTop: 8,
+                          borderTop: '1px dashed #2c323b',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <span className="meta-label" style={{ fontWeight: 600 }}>
+                            Apêndice {letra}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => removerApendiceExtra(idx)}
+                          >
+                            <Trash2 size={12} />
+                            Remover
+                          </button>
+                        </div>
+
+                        <div className="meta-field">
+                          <label className="meta-label" htmlFor={`apendiceTitulo-${letra}`}>
+                            Título do Apêndice {letra}
+                          </label>
+                          <input
+                            id={`apendiceTitulo-${letra}`}
+                            type="text"
+                            className="meta-input"
+                            value={extra.titulo}
+                            onChange={(e) =>
+                              atualizarApendiceExtra(idx, 'titulo', e.target.value)
+                            }
+                            placeholder={`Ex.: DOCUMENTO COMPLEMENTAR ${letra}`}
+                          />
+                        </div>
+
+                        <div className="meta-field">
+                          <label className="meta-label" htmlFor={`apendiceTexto-${letra}`}>
+                            Conteúdo do Apêndice {letra}
+                          </label>
+                          <textarea
+                            id={`apendiceTexto-${letra}`}
+                            className="meta-textarea"
+                            value={extra.texto}
+                            onChange={(e) =>
+                              atualizarApendiceExtra(idx, 'texto', e.target.value)
+                            }
+                            placeholder="Texto elaborado pelo próprio autor..."
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
+
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                    onClick={adicionarApendiceExtra}
+                  >
+                    <Plus size={13} />
+                    Adicionar Apêndice {indiceParaLetra(dadosTrabalho.apendicesExtras.length + 1)}
+                  </button>
                 </>
               )}
 
@@ -2919,7 +3880,7 @@ export function App() {
                   checked={dadosTrabalho.incluirAnexo}
                   onChange={(e) => atualizarCampo('incluirAnexo', e.target.checked)}
                 />
-                Incluir Anexo (opcional)
+                Incluir Anexo(s) (opcional)
               </label>
 
               {dadosTrabalho.incluirAnexo && (
@@ -2950,22 +3911,135 @@ export function App() {
                       placeholder="Documento ou texto complementar não elaborado pelo autor..."
                     />
                   </div>
+
+                  {dadosTrabalho.anexosExtras.map((extra, idx) => {
+                    const letra = indiceParaLetra(idx + 1)
+                    return (
+                      <div
+                        key={`extra-ax-${letra}`}
+                        style={{
+                          paddingTop: 8,
+                          borderTop: '1px dashed #2c323b',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <span className="meta-label" style={{ fontWeight: 600 }}>
+                            Anexo {letra}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => removerAnexoExtra(idx)}
+                          >
+                            <Trash2 size={12} />
+                            Remover
+                          </button>
+                        </div>
+
+                        <div className="meta-field">
+                          <label className="meta-label" htmlFor={`anexoTitulo-${letra}`}>
+                            Título do Anexo {letra}
+                          </label>
+                          <input
+                            id={`anexoTitulo-${letra}`}
+                            type="text"
+                            className="meta-input"
+                            value={extra.titulo}
+                            onChange={(e) =>
+                              atualizarAnexoExtra(idx, 'titulo', e.target.value)
+                            }
+                            placeholder={`Ex.: DOCUMENTO EXTERNO ${letra}`}
+                          />
+                        </div>
+
+                        <div className="meta-field">
+                          <label className="meta-label" htmlFor={`anexoTexto-${letra}`}>
+                            Conteúdo do Anexo {letra}
+                          </label>
+                          <textarea
+                            id={`anexoTexto-${letra}`}
+                            className="meta-textarea"
+                            value={extra.texto}
+                            onChange={(e) =>
+                              atualizarAnexoExtra(idx, 'texto', e.target.value)
+                            }
+                            placeholder="Documento ou texto complementar não elaborado pelo autor..."
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
+
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                    onClick={adicionarAnexoExtra}
+                  >
+                    <Plus size={13} />
+                    Adicionar Anexo {indiceParaLetra(dadosTrabalho.anexosExtras.length + 1)}
+                  </button>
                 </>
               )}
+              </details>
             </div>
           )}
         </aside>
 
+        {painelLateralAberto && (
+          <div
+            className="sidebar-scrim"
+            aria-hidden="true"
+            onClick={() => setPainelLateralAberto(false)}
+          />
+        )}
+
         <div className="sheet-wrapper">
-          <div className="status-bar">
-            <span>
-              {totalFolhasDocumento} folha(s) contada(s) - numeração visível a partir da Introdução (p.{' '}
-              {folhasPreTextuaisContadas + 1})
-            </span>
-            <span>{statusSalvo}</span>
+          <div className="view-switch" role="tablist" aria-label="Modo de visualização">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modoVisualizacao === 'escrever'}
+              className={`view-tab ${modoVisualizacao === 'escrever' ? 'is-active' : ''}`}
+              onClick={() => setModoVisualizacao('escrever')}
+            >
+              <PenLine size={15} />
+              Escrever
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modoVisualizacao === 'referencias'}
+              className={`view-tab ${modoVisualizacao === 'referencias' ? 'is-active' : ''}`}
+              onClick={() => setModoVisualizacao('referencias')}
+            >
+              <Library size={15} />
+              Referências
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modoVisualizacao === 'folhas'}
+              className={`view-tab ${modoVisualizacao === 'folhas' ? 'is-active' : ''}`}
+              onClick={() => setModoVisualizacao('folhas')}
+            >
+              <Files size={15} />
+              Folhas A4
+              <span className="view-tab-count">{totalFolhasDocumento}</span>
+            </button>
           </div>
 
-          <div className="pages-stack">
+          <div className={`pages-stack ${modoVisualizacao === 'folhas' ? '' : 'view-hidden'}`}>
             {/* 1. CAPA */}
             <article id="folha-capa" className="a4-page pre-sheet" style={{ fontFamily: fonteAtual }}>
               <div className="capa-cabecalho">
@@ -3149,6 +4223,39 @@ export function App() {
               </span>
             </article>
 
+            {/* ERRATA (OPCIONAL) */}
+            {dadosTrabalho.incluirErrata && folhaErrataNum !== null && (
+              <article id="folha-errata" className="a4-page" style={{ fontFamily: fonteAtual }}>
+                <h2 className="resumo-titulo-secao">ERRATA</h2>
+
+                <p style={{ margin: '0 0 18pt', lineHeight: 1.5, textAlign: 'left' }}>
+                  {formatarAutorFicha(dadosTrabalho.autor)}.{' '}
+                  <strong>{dadosTrabalho.titulo.trim() || 'Título do trabalho'}</strong>
+                  {dadosTrabalho.subtitulo.trim() ? `: ${dadosTrabalho.subtitulo.trim()}` : ''}.{' '}
+                  {dadosTrabalho.ano.trim() || '2026'}. {totalFolhasDocumento} f.{' '}
+                  {montarNotaApresentacao(dadosTrabalho)}
+                </p>
+
+                {linhasErrata.length === 0 ? (
+                  <p className="lista-vazia-aviso">
+                    Preencha as linhas de correção da errata na aba Dados à esquerda.
+                  </p>
+                ) : (
+                  <ul className="lista-itens">
+                    {linhasErrata.map((linha, idx) => (
+                      <li key={idx} style={{ textAlign: 'left' }}>
+                        {linha}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <span className="page-badge">
+                  Folha {folhaErrataNum} (pré-textual opcional - sem número)
+                </span>
+              </article>
+            )}
+
             {/* 5. DEDICATÓRIA */}
             {dadosTrabalho.incluirDedicatoria && folhaDedicatoriaNum !== null && (
               <article
@@ -3216,6 +4323,64 @@ export function App() {
 
                 <span className="page-badge">
                   Folha {folhaEpigrafeNum} (pré-textual opcional - sem número)
+                </span>
+              </article>
+            )}
+
+            {/* LISTA DE ABREVIATURAS E SIGLAS (OPCIONAL) */}
+            {dadosTrabalho.incluirListaAbreviaturas && folhaListaAbreviaturasNum !== null && (
+              <article
+                id="folha-lista-abreviaturas"
+                className="a4-page"
+                style={{ fontFamily: fonteAtual }}
+              >
+                <h2 className="resumo-titulo-secao">LISTA DE ABREVIATURAS E SIGLAS</h2>
+
+                {entradasAbreviaturas.length === 0 ? (
+                  <p className="lista-vazia-aviso">
+                    Preencha as abreviaturas e siglas na aba Dados à esquerda (uma por linha).
+                  </p>
+                ) : (
+                  <ul className="lista-itens">
+                    {entradasAbreviaturas.map((entrada, idx) => (
+                      <li key={idx} style={{ textAlign: 'left' }}>
+                        {entrada}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <span className="page-badge">
+                  Folha {folhaListaAbreviaturasNum} (pré-textual opcional - sem número)
+                </span>
+              </article>
+            )}
+
+            {/* LISTA DE SÍMBOLOS (OPCIONAL) */}
+            {dadosTrabalho.incluirListaSimbolos && folhaListaSimbolosNum !== null && (
+              <article
+                id="folha-lista-simbolos"
+                className="a4-page"
+                style={{ fontFamily: fonteAtual }}
+              >
+                <h2 className="resumo-titulo-secao">LISTA DE SÍMBOLOS</h2>
+
+                {entradasSimbolos.length === 0 ? (
+                  <p className="lista-vazia-aviso">
+                    Preencha os símbolos e seus significados na aba Dados à esquerda (um por linha).
+                  </p>
+                ) : (
+                  <ul className="lista-itens">
+                    {entradasSimbolos.map((entrada, idx) => (
+                      <li key={idx} style={{ textAlign: 'left' }}>
+                        {entrada}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <span className="page-badge">
+                  Folha {folhaListaSimbolosNum} (pré-textual opcional - sem número)
                 </span>
               </article>
             )}
@@ -3296,16 +4461,11 @@ export function App() {
               </span>
             </article>
 
-            {/* 10. LISTA DE FIGURAS */}
-            <article id="folha-lista-figuras" className="a4-page" style={{ fontFamily: fonteAtual }}>
-              <h2 className="resumo-titulo-secao">LISTA DE FIGURAS</h2>
+            {/* 10. LISTA DE FIGURAS (SOMENTE QUANDO HÁ FIGURAS) */}
+            {mostrarListaFiguras && folhaListaFigurasNum !== null && (
+              <article id="folha-lista-figuras" className="a4-page" style={{ fontFamily: fonteAtual }}>
+                <h2 className="resumo-titulo-secao">LISTA DE FIGURAS</h2>
 
-              {listaFiguras.length === 0 ? (
-                <p className="lista-vazia-aviso">
-                  Nenhuma figura identificada no texto ainda. Quando você inserir figuras no corpo do
-                  trabalho, elas aparecerão listadas aqui automaticamente na ordem de ocorrência.
-                </p>
-              ) : (
                 <ul className="lista-itens">
                   {listaFiguras.map((item) => (
                     <li key={item.id} className="lista-linha">
@@ -3317,23 +4477,18 @@ export function App() {
                     </li>
                   ))}
                 </ul>
-              )}
 
-              <span className="page-badge">
-                Folha {folhaListaFigurasNum} (pré-textual - sem número)
-              </span>
-            </article>
+                <span className="page-badge">
+                  Folha {folhaListaFigurasNum} (pré-textual - sem número)
+                </span>
+              </article>
+            )}
 
-            {/* 11. LISTA DE QUADROS */}
-            <article id="folha-lista-quadros" className="a4-page" style={{ fontFamily: fonteAtual }}>
-              <h2 className="resumo-titulo-secao">LISTA DE QUADROS</h2>
+            {/* 11. LISTA DE QUADROS (SOMENTE QUANDO HÁ QUADROS) */}
+            {mostrarListaQuadros && folhaListaQuadrosNum !== null && (
+              <article id="folha-lista-quadros" className="a4-page" style={{ fontFamily: fonteAtual }}>
+                <h2 className="resumo-titulo-secao">LISTA DE QUADROS</h2>
 
-              {listaQuadros.length === 0 ? (
-                <p className="lista-vazia-aviso">
-                  Nenhum quadro identificado no texto ainda. Quando você inserir quadros no corpo do
-                  trabalho, eles aparecerão listados aqui automaticamente na ordem de ocorrência.
-                </p>
-              ) : (
                 <ul className="lista-itens">
                   {listaQuadros.map((item) => (
                     <li key={item.id} className="lista-linha">
@@ -3345,23 +4500,18 @@ export function App() {
                     </li>
                   ))}
                 </ul>
-              )}
 
-              <span className="page-badge">
-                Folha {folhaListaQuadrosNum} (pré-textual - sem número)
-              </span>
-            </article>
+                <span className="page-badge">
+                  Folha {folhaListaQuadrosNum} (pré-textual - sem número)
+                </span>
+              </article>
+            )}
 
-            {/* 12. LISTA DE TABELAS */}
-            <article id="folha-lista-tabelas" className="a4-page" style={{ fontFamily: fonteAtual }}>
-              <h2 className="resumo-titulo-secao">LISTA DE TABELAS</h2>
+            {/* 12. LISTA DE TABELAS (SOMENTE QUANDO HÁ TABELAS) */}
+            {mostrarListaTabelas && folhaListaTabelasNum !== null && (
+              <article id="folha-lista-tabelas" className="a4-page" style={{ fontFamily: fonteAtual }}>
+                <h2 className="resumo-titulo-secao">LISTA DE TABELAS</h2>
 
-              {listaTabelas.length === 0 ? (
-                <p className="lista-vazia-aviso">
-                  Nenhuma tabela identificada no texto ainda. Quando você inserir tabelas no corpo do
-                  trabalho, elas aparecerão listadas aqui automaticamente na ordem de ocorrência.
-                </p>
-              ) : (
                 <ul className="lista-itens">
                   {listaTabelas.map((item) => (
                     <li key={item.id} className="lista-linha">
@@ -3373,12 +4523,70 @@ export function App() {
                     </li>
                   ))}
                 </ul>
-              )}
 
-              <span className="page-badge">
-                Folha {folhaListaTabelasNum} (pré-textual - sem número)
-              </span>
-            </article>
+                <span className="page-badge">
+                  Folha {folhaListaTabelasNum} (pré-textual - sem número)
+                </span>
+              </article>
+            )}
+
+            {/* LISTA DE APÊNDICES (OPCIONAL) */}
+            {dadosTrabalho.incluirListaApendices && folhaListaApendicesNum !== null && (
+              <article
+                id="folha-lista-apendices"
+                className="a4-page"
+                style={{ fontFamily: fonteAtual }}
+              >
+                <h2 className="resumo-titulo-secao">LISTA DE APÊNDICES</h2>
+
+                {entradasListaApendices.length === 0 ? (
+                  <p className="lista-vazia-aviso">
+                    Preencha os apêndices na aba Dados à esquerda (um por linha).
+                  </p>
+                ) : (
+                  <ul className="lista-itens">
+                    {entradasListaApendices.map((entrada, idx) => (
+                      <li key={idx} style={{ textAlign: 'left' }}>
+                        {entrada}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <span className="page-badge">
+                  Folha {folhaListaApendicesNum} (pré-textual opcional - sem número)
+                </span>
+              </article>
+            )}
+
+            {/* LISTA DE ANEXOS (OPCIONAL) */}
+            {dadosTrabalho.incluirListaAnexos && folhaListaAnexosNum !== null && (
+              <article
+                id="folha-lista-anexos"
+                className="a4-page"
+                style={{ fontFamily: fonteAtual }}
+              >
+                <h2 className="resumo-titulo-secao">LISTA DE ANEXOS</h2>
+
+                {entradasListaAnexos.length === 0 ? (
+                  <p className="lista-vazia-aviso">
+                    Preencha os anexos na aba Dados à esquerda (um por linha).
+                  </p>
+                ) : (
+                  <ul className="lista-itens">
+                    {entradasListaAnexos.map((entrada, idx) => (
+                      <li key={idx} style={{ textAlign: 'left' }}>
+                        {entrada}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <span className="page-badge">
+                  Folha {folhaListaAnexosNum} (pré-textual opcional - sem número)
+                </span>
+              </article>
+            )}
 
             {/* 13. SUMÁRIO */}
             <article id="folha-sumario" className="a4-page" style={{ fontFamily: fonteAtual }}>
@@ -3386,20 +4594,33 @@ export function App() {
 
               {entradasSumario.length === 0 ? (
                 <p className="lista-vazia-aviso">
-                  Nenhuma seção criada no corpo do texto ainda. Use Seção 1, Seção 2 ou Seção 3 para
+                  Nenhuma seção criada no corpo do texto ainda. Use Seção 1, Seção 2, Seção 3 ou Seção 4 para
                   preencher o sumário automaticamente.
                 </p>
               ) : (
                 <ul className="sumario-lista">
                   {entradasSumario.map((item) => (
-                    <li key={item.id} className="sumario-item">
+                    <li
+                      key={item.id}
+                      className="sumario-item"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        if (item.pos !== undefined) {
+                          irParaSecao(item.pos)
+                        } else if (item.alvoId) {
+                          irParaElementoId(item.alvoId)
+                        }
+                      }}
+                    >
                       <span
                         className={
                           item.nivel === 1
                             ? 'sumario-titulo-1'
                             : item.nivel === 2
                               ? 'sumario-titulo-2'
-                              : 'sumario-titulo-3'
+                              : item.nivel === 3
+                                ? 'sumario-titulo-3'
+                                : 'sumario-titulo-4'
                         }
                       >
                         {item.texto}
@@ -3416,17 +4637,46 @@ export function App() {
               </span>
             </article>
 
+            {/* LOMBADA (REFERÊNCIA DE ENCADERNAÇÃO OPCIONAL) */}
+            {dadosTrabalho.incluirLombada && (
+              <article
+                id="folha-lombada"
+                className="a4-page pre-sheet"
+                style={{ fontFamily: fonteAtual }}
+              >
+                <div style={{ textAlign: 'center', fontWeight: 700, textTransform: 'uppercase' }}>
+                  {dadosTrabalho.autor.trim() || 'NOME COMPLETO DO AUTOR'}
+                </div>
+
+                <div
+                  style={{
+                    writingMode: 'vertical-rl',
+                    transform: 'rotate(180deg)',
+                    margin: '0 auto',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    maxHeight: '16cm',
+                    textAlign: 'center',
+                  }}
+                >
+                  {(dadosTrabalho.lombadaTituloCurto.trim() || dadosTrabalho.titulo.trim() || 'TÍTULO DO TRABALHO') +
+                    (dadosTrabalho.subtitulo.trim() && !dadosTrabalho.lombadaTituloCurto.trim()
+                      ? `: ${dadosTrabalho.subtitulo.trim()}`
+                      : '')}
+                </div>
+
+                <div style={{ textAlign: 'center', fontWeight: 700 }}>
+                  {dadosTrabalho.ano.trim() || '2026'}
+                </div>
+
+                <span className="page-badge">Lombada (referência - não contada)</span>
+              </article>
+            )}
+
             {/* 14. FOLHAS DOS ELEMENTOS TEXTUAIS */}
-            {paginasTextuais.map((blocosDaPagina, indice) => {
+            {paginasTextuais.map((paginaDados, indice) => {
               const numeroFolhaReal = folhasPreTextuaisContadas + indice + 1
               const orientacaoAtual = orientacaoPorFolha[numeroFolhaReal] || 'retrato'
-
-              const blocosCorpo = blocosDaPagina.filter(
-                (html) => !html.includes('nota-rodape-bloco'),
-              )
-              const blocosRodape = blocosDaPagina.filter((html) =>
-                html.includes('nota-rodape-bloco'),
-              )
 
               return (
                 <article
@@ -3436,7 +4686,7 @@ export function App() {
                     fontFamily: fonteAtual,
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'space-between',
+                    justifyContent: paginaDados.rodape.length > 0 ? 'space-between' : 'flex-start',
                   }}
                 >
                   <button
@@ -3452,14 +4702,14 @@ export function App() {
 
                   <div
                     className="page-content-flow"
-                    dangerouslySetInnerHTML={{ __html: blocosCorpo.join('') }}
+                    dangerouslySetInnerHTML={{ __html: paginaDados.corpo.join('') }}
                   />
 
-                  {blocosRodape.length > 0 && (
+                  {paginaDados.rodape.length > 0 && (
                     <div
                       className="page-content-flow"
-                      style={{ marginTop: '24pt' }}
-                      dangerouslySetInnerHTML={{ __html: blocosRodape.join('') }}
+                      style={{ marginTop: '18pt' }}
+                      dangerouslySetInnerHTML={{ __html: paginaDados.rodape.join('') }}
                     />
                   )}
 
@@ -3528,54 +4778,58 @@ export function App() {
               </article>
             )}
 
-            {/* 17. PÓS-TEXTUAL 3: APÊNDICE */}
-            {dadosTrabalho.incluirApendice && folhaApendiceNum !== null && (
+            {/* 17. PÓS-TEXTUAL 3: APÊNDICES */}
+            {apendicesComFolha.map((ap) => (
               <article
-                id="folha-apendice"
+                key={ap.elementId}
+                id={ap.elementId}
                 className="a4-page pos-texto-justificado"
                 style={{ fontFamily: fonteAtual }}
               >
-                <span className="page-number">{folhaApendiceNum}</span>
-                <h2 className="pos-titulo-numerado">{tituloApendiceFormatado}</h2>
+                <span className="page-number">{ap.folha}</span>
+                <h2 className="pos-titulo-numerado">{ap.tituloFormatado}</h2>
 
-                {paragrafosApendice.length === 0 ? (
+                {ap.paragrafos.length === 0 ? (
                   <p className="lista-vazia-aviso">
-                    Preencha o conteúdo do Apêndice A na aba Dados à esquerda.
+                    Preencha o conteúdo do Apêndice {ap.letra} na aba Dados à esquerda.
                   </p>
                 ) : (
-                  paragrafosApendice.map((p, idx) => <p key={idx}>{p}</p>)
+                  ap.paragrafos.map((p, idx) => <p key={idx}>{p}</p>)
                 )}
 
-                <span className="page-badge">Folha {folhaApendiceNum} (pós-textual opcional)</span>
+                <span className="page-badge">Folha {ap.folha} (pós-textual opcional)</span>
               </article>
-            )}
+            ))}
 
-            {/* 18. PÓS-TEXTUAL 4: ANEXO */}
-            {dadosTrabalho.incluirAnexo && folhaAnexoNum !== null && (
+            {/* 18. PÓS-TEXTUAL 4: ANEXOS */}
+            {anexosComFolha.map((ax) => (
               <article
-                id="folha-anexo"
+                key={ax.elementId}
+                id={ax.elementId}
                 className="a4-page pos-texto-justificado"
                 style={{ fontFamily: fonteAtual }}
               >
-                <span className="page-number">{folhaAnexoNum}</span>
-                <h2 className="pos-titulo-numerado">{tituloAnexoFormatado}</h2>
+                <span className="page-number">{ax.folha}</span>
+                <h2 className="pos-titulo-numerado">{ax.tituloFormatado}</h2>
 
-                {paragrafosAnexo.length === 0 ? (
+                {ax.paragrafos.length === 0 ? (
                   <p className="lista-vazia-aviso">
-                    Preencha o conteúdo do Anexo A na aba Dados à esquerda.
+                    Preencha o conteúdo do Anexo {ax.letra} na aba Dados à esquerda.
                   </p>
                 ) : (
-                  paragrafosAnexo.map((p, idx) => <p key={idx}>{p}</p>)
+                  ax.paragrafos.map((p, idx) => <p key={idx}>{p}</p>)
                 )}
 
-                <span className="page-badge">Folha {folhaAnexoNum} (pós-textual opcional)</span>
+                <span className="page-badge">Folha {ax.folha} (pós-textual opcional)</span>
               </article>
-            )}
+            ))}
           </div>
 
-          <section className="editor-source-panel">
+          <section
+            className={`editor-source-panel ${modoVisualizacao === 'escrever' ? '' : 'view-hidden'}`}
+          >
             <h2 className="editor-source-title">
-              Área de digitação do corpo do texto (sincronizada com as folhas textuais acima)
+              Corpo do texto. A paginação das folhas A4 é atualizada automaticamente.
             </h2>
 
             <div className="table-word-bar">
@@ -3621,15 +4875,24 @@ export function App() {
             <EditorContent editor={editor} />
           </section>
 
-          <section className="editor-source-panel">
+          <section
+            className={`editor-source-panel ${modoVisualizacao === 'referencias' ? '' : 'view-hidden'}`}
+          >
             <h2 className="editor-source-title">
-              Área de edição das Referências (cada parágrafo é uma referência; use Negrito nos
-              destaques do MDT)
+              Referências. Cada parágrafo é uma referência; use negrito nos destaques do MDT.
             </h2>
             <EditorContent editor={editorReferencias} />
           </section>
         </div>
       </main>
+
+      <footer className="status-bar">
+        <span>
+          {totalFolhasDocumento} folha(s) contada(s) · numeração visível a partir da Introdução (p.{' '}
+          {folhasPreTextuaisContadas + 1})
+        </span>
+        <span className="status-bar-end">{statusSalvo}</span>
+      </footer>
     </div>
   )
 }
